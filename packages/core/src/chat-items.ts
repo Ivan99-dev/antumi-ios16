@@ -1,4 +1,5 @@
-import { validChatReferences, type ChatModelRequest, type ChatReference, type ChatItem } from '@antumi/protocol'
+import { isPreviewTool, validChatReferences, type ChatModelRequest, type ChatReference, type ChatItem } from '@antumi/protocol'
+import { QUESTION_REPLY_PREFIX } from './chat-driver'
 
 // An item as a driver writes it; the book stamps the stage, revision and first-seen time.
 export type ChatItemBody = ChatItem extends infer Item
@@ -17,18 +18,50 @@ const MAX_TEXT = 20_000
 
 // Keeps a tool's output or input readable in the list without holding a whole log in memory.
 export function clip(text: string, max = MAX_TEXT): string {
-  return text.length <= max ? text : `${text.slice(0, max)}\n…（已截断，共 ${text.length} 字）`
+  if (text.length <= max) return text
+  // A V8 slice can pin the entire string. Copy just the preview and leave room for the
+  // suffix so replaying an already clipped frame does not clip it a second time.
+  const suffix = `\n…（已截断，共 ${text.length} 字）`
+  const end = Math.max(0, max - suffix.length)
+  const last = text.charCodeAt(end - 1)
+  const prefix = text.slice(0, last >= 0xd800 && last <= 0xdbff ? end - 1 : end)
+  return Buffer.from(prefix, 'utf16le').toString('utf16le') + suffix
+}
+
+// A call's arguments as its card shows them. The preview card reads its files out of them, so those
+// are kept whole: cut, it loses every file.
+export function clipInput(name: string, args: Record<string, unknown>): string {
+  const text = JSON.stringify(args, null, 2)
+  return isPreviewTool(name) ? text : clip(text, 4000)
 }
 
 // Read the final reply as the chat shows it. Some agents store the whole turn as their answer.
 export function turnReply(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): string {
+  return turnReplyItem(items, turn)?.text.trim() ?? ''
+}
+
+export function turnReplyItem(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): Extract<ChatItem, { kind: 'assistant' }> | null {
+  for (const item of turnBackwards(items, turn)) if (item.kind === 'assistant' && item.text.trim()) return item
+  return null
+}
+
+// Whether the user put a message of their own, or an answer to a question left them, into the turn
+// as it ran. What core puts in names its ref with a prefix.
+export function userSteered(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): boolean {
+  for (const item of turnBackwards(items, turn)) {
+    if (item.kind === 'user' && (!item.id.slice(2).includes(':') || item.id.startsWith(`u:${QUESTION_REPLY_PREFIX}`))) return true
+  }
+  return false
+}
+
+// What the turn holds, the latest first, without the message that began it.
+function* turnBackwards(items: readonly ChatItem[], turn: Pick<ChatItem, 'id' | 'stageId'>): Generator<ChatItem> {
   const end = items.findIndex((item) => item.id === turn.id && item.stageId === turn.stageId)
   for (let index = end - 1; index >= 0; index--) {
     const item = items[index]!
-    if (item.stageId !== turn.stageId || item.kind === 'turn' || (item.kind === 'user' && !item.steer)) break
-    if (item.kind === 'assistant' && item.text.trim()) return item.text.trim()
+    if (item.stageId !== turn.stageId || item.kind === 'turn' || (item.kind === 'user' && !item.steer)) return
+    yield item
   }
-  return ''
 }
 
 // One stage's items in the order they first appeared.

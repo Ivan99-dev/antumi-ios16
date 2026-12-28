@@ -12,7 +12,7 @@ import { requirePickedMode, type AgentProfileService } from './agent-profile-ser
 import type { ConversationService } from './conversation-service'
 import type { DelegationResultSource } from './delegation-delivery-service'
 import { readWorktreeOutcome } from './delegation-worktree'
-import { PLAN_RUN } from './plan-replies'
+import { PLAN_RUN, planLanguage } from './plan-replies'
 import { findProject, unknownProject } from './project-choice'
 import { Rejection } from './rejection'
 import type { TaskCallStore } from './task-call-store'
@@ -91,9 +91,15 @@ export class TaskCallService {
     return conversation.taskId ? this.store.forTask(conversation.taskId)?.parentId ?? null : null
   }
   openCount(id: string): number { return this.store.list(id).filter(taskCallOpen).length }
-  summary(id: string): { open: number; awaiting: number } {
-    const open = this.store.list(id).filter(taskCallOpen)
-    return { open: open.length, awaiting: open.filter((call) => call.state === 'awaiting').length }
+  // review: those back for the user to accept (taskCallsToReview).
+  summary(id: string): { open: number; awaiting: number; asksCaller: number; review: number } {
+    const calls = this.store.list(id)
+    const open = calls.filter(taskCallOpen)
+    return {
+      open: open.length, awaiting: open.filter((call) => call.state === 'awaiting').length,
+      asksCaller: open.filter((call) => call.state === 'awaiting' && openQuestion(call)).length,
+      review: calls.filter((call) => call.state === 'review' && this.tasks.find(call.taskId)?.status === 'review').length
+    }
   }
   // Whether a task the conversation handed out waits on the user: an approval or a tool question.
   ownerWaits(id: string): boolean {
@@ -400,7 +406,7 @@ export class TaskCallService {
         if (!conversation) return
         await this.chats.setOption(conversation.id, 'permissionMode', call.permissionMode)
         const ref = `task-call:${call.id}#${call.steps + 1}`
-        await this.chats.send(conversation.id, PLAN_RUN, [], false, false, ref)
+        await this.chats.send(conversation.id, PLAN_RUN[planLanguage(task?.title, task?.details)], [], false, false, ref)
         this.patch(call.id, { planning: false, step: ref, steps: call.steps + 1, handledTurn: step.turn, state: 'running', ...(step.again ? { planRetried: true } : {}) })
         return
       }

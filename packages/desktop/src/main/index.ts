@@ -12,6 +12,7 @@ import { antumiPaths, runningCore } from '@antumi/protocol/node'
 import { AGENT_PREVIEW_SCHEME } from '../shared/agent-preview'
 import { leavesPreviewHost, PREVIEW_SCHEME } from '../shared/file-preview'
 import { previewResponse, servePreview } from './file-preview'
+import { createIpcSenderGuards } from './ipc-sender'
 import { CloseBehavior, CloseConfirmResponse, DEFAULT_CLOSE_BEHAVIOR, supportsSystemTray } from '../shared/close-behavior'
 import { readCloseBehavior, writeCloseBehavior } from './close-behavior-store'
 import { launchesAtLogin, supportsLoginItem, type LoginItemState } from '../shared/login-item'
@@ -26,13 +27,14 @@ import { AppBackend } from './app-backend'
 import { HostCalls } from './host-calls'
 import { HostKey, HostSwitch, NewServer, ServerEdit, type HostChange } from '../shared/backend-location'
 import { readNotice } from './notice'
+import { ConversationLinks } from './conversation-links'
 import { popupWindowOptions, RequestPopup } from './request-popup'
 import { defaultIslandMode, islandDisplay } from './popup-placement'
 import { keepActualSize } from './fixed-zoom'
 import { trafficLights } from './traffic-lights'
 import { PanelWindows, parseDockPayload, parseHandoff, parsePanelCommands, parsePanelKind } from './panel-windows'
 import { panelWindowBounds, panelWindowHash, type PanelKind } from '../shared/panel-window'
-import { PanelBrowserContext, PanelQuote, PanelReceipt } from '../shared/panel-window'
+import { PanelBrowserContext, PanelPage, PanelQuote, PanelReceipt } from '../shared/panel-window'
 import { startBrowserHost, type BrowserHost } from './browser/browser-host'
 import { BrowserPartitions } from './browser/browser-partitions'
 import type { AskedPermission, TabPermissionRequest } from './browser/tab-permissions'
@@ -53,6 +55,8 @@ import { WallpaperStore } from './wallpaper-store'
 import { WALLPAPER_DIALOG_EXTENSIONS, WALLPAPER_SCHEME, MAX_WALLPAPER_BYTES } from '../shared/wallpaper'
 import { VoiceApiKeySaveRequest, VoiceApiPreset, VoiceDownloadRequest, VoiceQuotaQueryRequest, VoiceTestApiRequest, VoiceTranscribeRequest } from '../shared/voice'
 import { VoiceService, isMainVoicePermissionAllowed } from './voice/voice-service'
+import { ReadAloudService } from './voice/read-aloud-service'
+import { ReadAloudInstallRequest, ReadAloudKeySaveRequest, ReadAloudLocalModel, ReadAloudPreset, ReadAloudRequest } from '../shared/read-aloud'
 
 // The built-in browser: its tabs live here, in main, so a window closing or its renderer going
 // never touches a page an agent is on. The slot puts the one on show into the window that asked.
@@ -222,16 +226,20 @@ const agentPreviewPages = new AgentPreviewPages()
 const pluginPages = new PluginPageBundles()
 const wallpaperStore = new WallpaperStore(join(app.getPath('userData'), 'wallpaper'))
 const voiceDir = join(app.getPath('userData'), 'voice')
+const voiceCipher = {
+  isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
+  encryptString: (plain: string) => safeStorage.encryptString(plain),
+  decryptString: (encrypted: Buffer) => safeStorage.decryptString(encrypted)
+}
+const tellMainWindow = (channel: string, state: unknown) => {
+  if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send(channel, state)
+}
 const voiceService = new VoiceService({
   voiceDir,
   secretsFile: join(voiceDir, 'secrets.json'),
   platform: process.platform,
   arch: process.arch,
-  cipher: {
-    isEncryptionAvailable: () => safeStorage.isEncryptionAvailable(),
-    encryptString: (plain) => safeStorage.encryptString(plain),
-    decryptString: (encrypted) => safeStorage.decryptString(encrypted)
-  },
+  cipher: voiceCipher,
   // Uses Chromium's network stack when proxy is needed (Groq/OpenAI/GitHub), and Node's direct
   // fetch for domestic/local endpoints so audio uploads do not detour through overseas proxies.
   fetchImpl: (url, init) => net.fetch(url, init),
@@ -240,11 +248,17 @@ const voiceService = new VoiceService({
     getStatus: () => systemPreferences.getMediaAccessStatus('microphone'),
     ask: () => systemPreferences.askForMediaAccess('microphone')
   } : undefined,
-  onInstallStateChanged: (state) => {
-    if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
-      mainWindow.webContents.send('antumi:voice-install-state', state)
-    }
-  }
+  onInstallStateChanged: (state) => tellMainWindow('antumi:voice-install-state', state)
+})
+const readAloudService = new ReadAloudService({
+  voiceDir,
+  platform: process.platform,
+  arch: process.arch,
+  cipher: voiceCipher,
+  voiceSecrets: voiceService.secrets,
+  fetchImpl: (url, init) => net.fetch(url, init),
+  directFetchImpl: (url, init) => fetch(url, init),
+  onInstallStateChanged: (state) => tellMainWindow('antumi:read-aloud-install-state', state)
 })
 
 // Main stays thin: tasks, git and PTYs live in core/daemon, so the window
@@ -448,6 +462,11 @@ function fromMain(sender: WebContents): boolean {
   return sender === mainWindow?.webContents
 }
 
+const ipcGuards = createIpcSenderGuards<WebContents>({
+  isMain: fromMain,
+  isPanel: (sender) => panelWindows.owns(sender) !== null
+})
+
 // The browser panel's say over the tab on show: which one, where it sits, whether something is
 // over it. Bounds arrive as the renderer's CSS pixels; the window's zoom turns them into points.
 const Bounds = z.object({ x: z.number().finite(), y: z.number().finite(), width: z.number().finite().min(0), height: z.number().finite().min(0) })
@@ -544,6 +563,13 @@ ipcMain.handle('antumi:panel-quote', (event, payload: unknown) => {
   if (!mainWindow) createWindow()
   return panelWindows.deliver({ type: 'quote', ...parsed.data })
 })
+ipcMain.handle('antumi:panel-open-page', (event, payload: unknown) => {
+  if (!panelWindows.owns(event.sender)) return false
+  const parsed = PanelPage.safeParse(payload)
+  if (!parsed.success) return false
+  if (!mainWindow) createWindow()
+  return panelWindows.deliver({ type: 'open-page', ...parsed.data })
+})
 ipcMain.handle('antumi:panel-browser-context', (event, payload: unknown) => {
   if (!panelWindows.owns(event.sender)) return false
   const parsed = PanelBrowserContext.safeParse(payload)
@@ -585,7 +611,7 @@ ipcMain.handle('antumi:plugin-page-remove', (event, url: unknown) => {
   if (typeof url === 'string') pluginPages.remove(event.sender.id, url)
 })
 
-const validWallpaperSender = (event: Electron.IpcMainInvokeEvent) => event.senderFrame === event.sender.mainFrame && !requestPopup.owns(event.sender) && !desktopPet.owns(event.sender)
+const validWallpaperSender = (event: Electron.IpcMainInvokeEvent) => ipcGuards.isAppWindow(event)
 ipcMain.handle('antumi:wallpaper-get', (event) => validWallpaperSender(event) ? wallpaperStore.getState() : null)
 ipcMain.handle('antumi:wallpaper-pick', async (event) => {
   if (!validWallpaperSender(event)) return { ok: false, reason: 'invalid-file' }
@@ -615,7 +641,7 @@ ipcMain.handle('antumi:wallpaper-clear', async (event) => {
 
 // Built-in voice input: audio capture happens in the main window while model downloads, encrypted
 // API keys and local sherpa-onnx execution stay in main.
-const validVoiceSender = (event: Electron.IpcMainInvokeEvent) => fromMain(event.sender) && event.senderFrame === event.sender.mainFrame
+const validVoiceSender = (event: Electron.IpcMainInvokeEvent) => ipcGuards.isMainWindow(event)
 ipcMain.handle('antumi:voice-install-state', (event, customModelDir: unknown) => {
   if (!validVoiceSender(event)) return null
   return voiceService.getInstallState(typeof customModelDir === 'string' ? customModelDir : null)
@@ -685,6 +711,39 @@ ipcMain.handle('antumi:voice-open-external', async (event, url: unknown) => {
   return true
 })
 
+// Reading replies aloud: main makes the sound, a piece at a time, and the window plays it.
+ipcMain.handle('antumi:read-aloud-install-state', (event, model: unknown) => {
+  const parsed = ReadAloudLocalModel.safeParse(model)
+  return validVoiceSender(event) && parsed.success ? readAloudService.getInstallState(parsed.data) : null
+})
+ipcMain.handle('antumi:read-aloud-install-start', (event, payload: unknown) => {
+  const parsed = ReadAloudInstallRequest.safeParse(payload)
+  return validVoiceSender(event) && parsed.success ? readAloudService.install(parsed.data.model, parsed.data.source) : null
+})
+ipcMain.handle('antumi:read-aloud-install-cancel', async (event, model: unknown) => {
+  const parsed = ReadAloudLocalModel.safeParse(model)
+  if (validVoiceSender(event) && parsed.success) await readAloudService.cancelInstall(parsed.data)
+})
+ipcMain.handle('antumi:read-aloud-uninstall', (event, model: unknown) => {
+  const parsed = ReadAloudLocalModel.safeParse(model)
+  return validVoiceSender(event) && parsed.success ? readAloudService.uninstall(parsed.data) : null
+})
+ipcMain.handle('antumi:read-aloud-secret-state', (event, preset: unknown) => {
+  const parsed = ReadAloudPreset.safeParse(preset)
+  return validVoiceSender(event) && parsed.success ? readAloudService.getSecretState(parsed.data) : null
+})
+ipcMain.handle('antumi:read-aloud-save-key', (event, payload: unknown) => {
+  const parsed = ReadAloudKeySaveRequest.safeParse(payload)
+  return validVoiceSender(event) && parsed.success ? readAloudService.saveApiKey(parsed.data.preset, parsed.data.apiKey) : null
+})
+ipcMain.handle('antumi:read-aloud-speak', (event, payload: unknown) => {
+  const parsed = ReadAloudRequest.safeParse(payload)
+  return validVoiceSender(event) && parsed.success ? readAloudService.speak(parsed.data) : null
+})
+ipcMain.handle('antumi:read-aloud-stop', (event) => {
+  if (validVoiceSender(event)) readAloudService.stop()
+})
+
 // Opens the app the user checks in in, by the link its descriptor names (Windows only): the page never gives a link.
 // An empty scheme link only starts the client in the background or opens a web page, so the executable registered
 // for that scheme is launched directly first.
@@ -701,7 +760,7 @@ ipcMain.handle('antumi:host-places', () => backend.places())
 const changeHosts = <T>(channel: string, schema: z.ZodType<T>, change: (request: T) => Promise<HostChange>) =>
   ipcMain.handle(channel, (event, request: unknown): Promise<HostChange> | HostChange => {
     const parsed = schema.safeParse(request)
-    return parsed.success && fromMain(event.sender) ? change(parsed.data) : 'failed'
+    return parsed.success && ipcGuards.isMainWindow(event) ? change(parsed.data) : 'failed'
   })
 changeHosts('antumi:host-on', HostSwitch, ({ host, on }) => backend.setOn(host, on))
 changeHosts('antumi:server-add', NewServer, (server) => backend.addServer(server))
@@ -712,8 +771,8 @@ ipcMain.handle('antumi:ssh-startup', () => backend.sessions.sshStartups())
 ipcMain.handle('antumi:core-endpoint', (_event, host: unknown) => hostCalls.coreEndpoint(host, updater?.current().status !== 'installing'))
 // Whether a host's files are reached here, asked each time a folder is picked.
 ipcMain.handle('antumi:backend-access', (_event, host: unknown) => hostCalls.access(host))
-ipcMain.handle('antumi:put-dropped', (_event, host: unknown, local: unknown) => hostCalls.putDropped(host, local))
-ipcMain.handle('antumi:web-files-put', (event, host: unknown) => fromMain(event.sender) ? hostCalls.putWebFiles(host, interfaceFolder()) : null)
+ipcMain.handle('antumi:put-dropped', (event, host: unknown, local: unknown) => ipcGuards.isAppWindow(event) ? hostCalls.putDropped(host, local) : { error: 'invalid-sender' })
+ipcMain.handle('antumi:web-files-put', (event, host: unknown) => ipcGuards.isMainWindow(event) ? hostCalls.putWebFiles(host, interfaceFolder()) : null)
 // Synchronous, as a drop's handler is.
 ipcMain.on('antumi:backend-path', (event, host: unknown, path: unknown) => {
   event.returnValue = hostCalls.backendPath(host, path)
@@ -821,24 +880,27 @@ async function hostTitle(host: HostKey): Promise<string> {
 }
 
 ipcMain.handle('antumi:pick-plugin', (event, host: unknown, kind: unknown) => {
-  if (kind !== 'directory' && kind !== 'zip') return null
+  if (!ipcGuards.isMainWindow(event) || (kind !== 'directory' && kind !== 'zip')) return null
   return pickFor(event.sender, host, kind === 'directory'
     ? { title: uiText('Native.choosePluginDirectory'), properties: ['openDirectory'] }
     : { title: uiText('Native.choosePluginZip'), properties: ['openFile'], filters: [{ name: uiText('Native.pluginZip'), extensions: ['zip'] }] })
 })
 
 ipcMain.handle('antumi:pick-pet', (event, host: unknown, kind: unknown) => {
-  if (kind !== 'directory' && kind !== 'zip') return null
+  if (!ipcGuards.isMainWindow(event) || (kind !== 'directory' && kind !== 'zip')) return null
   return pickFor(event.sender, host, kind === 'directory'
     ? { title: uiText('Native.choosePetFolder'), properties: ['openDirectory'] }
     : { title: uiText('Native.choosePetZip'), properties: ['openFile'], filters: [{ name: uiText('Native.petZip'), extensions: ['zip'] }] })
 })
 
-ipcMain.handle('antumi:pick-folder', async (event, host: unknown, start: unknown, title: unknown) => pickFor(event.sender, host, {
-  title: typeof title === 'string' && title ? title : uiText('Native.chooseRepository'),
-  properties: ['openDirectory'],
-  defaultPath: await hostCalls.folderStart(host, start)
-}))
+ipcMain.handle('antumi:pick-folder', async (event, host: unknown, start: unknown, title: unknown) => {
+  if (!ipcGuards.isAppWindow(event)) return null
+  return pickFor(event.sender, host, {
+    title: typeof title === 'string' && title ? title : uiText('Native.chooseRepository'),
+    properties: ['openDirectory'],
+    defaultPath: await hostCalls.folderStart(host, start)
+  })
+})
 
 // Bookmarks to bring into the built-in browser: from another browser's profile on this machine, or
 // from a page of them a browser exported. Read here, where the user's files are; core keeps them.
@@ -847,8 +909,9 @@ ipcMain.handle('antumi:browser-homepage', async () => {
   try { return await defaultBrowserHomepage(app.getApplicationNameForProtocol('https://'), bookmarkPlaces()) } catch { return null }
 })
 ipcMain.handle('antumi:bookmark-sources', () => findBookmarkSources(bookmarkPlaces()))
-ipcMain.handle('antumi:bookmark-read', (_event, id: unknown) => (typeof id === 'string' ? readBookmarkSource(id, bookmarkPlaces()) : []))
+ipcMain.handle('antumi:bookmark-read', (event, id: unknown) => (ipcGuards.isAppWindow(event) && typeof id === 'string' ? readBookmarkSource(id, bookmarkPlaces()) : []))
 ipcMain.handle('antumi:bookmark-pick-html', async (event) => {
+  if (!ipcGuards.isAppWindow(event)) return null
   const options: OpenDialogOptions = {
     title: uiText('Native.chooseExportedBookmarks'),
     properties: ['openFile'],
@@ -863,8 +926,9 @@ ipcMain.handle('antumi:bookmark-pick-html', async (event) => {
   return htmlBookmarks(await readFile(file, 'utf8'))
 })
 
-ipcMain.handle('antumi:reveal-file', (_event, host: unknown, candidates: unknown) => hostCalls.revealFile(host, candidates))
-ipcMain.handle('antumi:open-file', (_event, host: unknown, path: unknown) => hostCalls.openFile(host, path))
+// The request card and the pet show plans too, whose file links reveal: showing never runs a file.
+ipcMain.handle('antumi:reveal-file', (event, host: unknown, candidates: unknown) => ipcGuards.isMainFrame(event) ? hostCalls.revealFile(host, candidates) : null)
+ipcMain.handle('antumi:open-file', (event, host: unknown, path: unknown) => ipcGuards.isAppWindow(event) ? hostCalls.openFile(host, path) : 'invalid-sender')
 
 // Moves a core-verified native agent rule file to the local OS Recycle Bin / Trash on explicit user
 // request from Settings -> Coding Rules. Refuses subframes, remote/WSL backends, and arbitrary paths.
@@ -889,7 +953,7 @@ ipcMain.handle('antumi:open-with-apps', async (_event, host: unknown) => Promise
   const icon = await nativeImage.createThumbnailFromPath(path, { width: 64, height: 64 }).then((image) => image.toDataURL(), () => null)
   return { ...entry, icon }
 })))
-ipcMain.handle('antumi:open-with', (_event, host: unknown, path: unknown, id: unknown) => hostCalls.openWith(host, path, id))
+ipcMain.handle('antumi:open-with', (event, host: unknown, path: unknown, id: unknown) => ipcGuards.isAppWindow(event) ? hostCalls.openWith(host, path, id) : 'invalid-sender')
 
 // A system notification from the renderer, which decides what is worth one and names the host it is
 // of; clicking it brings the window up and tells the renderer where to go. Main only relays: what is
@@ -907,8 +971,8 @@ ipcMain.handle('antumi:notify', (event, host: unknown, said: unknown) => {
 
 // How many things wait on the user, on the dock icon (macOS) or launcher (Linux). Windows shows
 // no count without an overlay icon, which this does not draw.
-ipcMain.handle('antumi:set-badge', (_event, count: unknown) => {
-  if (typeof count === 'number' && Number.isInteger(count) && count >= 0) app.setBadgeCount(count)
+ipcMain.handle('antumi:set-badge', (event, count: unknown) => {
+  if (ipcGuards.isMainWindow(event) && typeof count === 'number' && Number.isInteger(count) && count >= 0) app.setBadgeCount(count)
 })
 
 // The card of waiting requests (request-popup.ts). Only the main window asks for it or puts it
@@ -1049,6 +1113,7 @@ const updater = app.isPackaged || updateApi ? new AppUpdater({
       const blockers = await installBlockers()
       if (blockers?.length) throw new InstallBlocked(blockers)
     }
+    await removeUpdateLeftovers('install')
     const staged = await stageFromDmg(installer, bundle, version)
     const restore = await backendHereToRestore()
     await replaceMacBundle({
@@ -1113,27 +1178,26 @@ async function installAppImage(installer: string): Promise<void> {
   app.quit()
 }
 
-// The bundles an update put aside, gone once the new version runs.
-async function removeUpdateLeftovers(): Promise<void> {
+async function removeUpdateLeftovers(phase: 'launch' | 'install'): Promise<void> {
   const bundle = process.platform === 'darwin' && app.isPackaged ? bundleOf(app.getPath('exe')) : null
   if (!bundle) return
-  for (const path of await leftovers(bundle)) await shell.trashItem(path).catch(() => {})
+  for (const path of await leftovers(bundle, phase)) await shell.trashItem(path).catch(() => {})
 }
 
 ipcMain.handle('antumi:update-state', () => updater?.current() ?? null)
-ipcMain.handle('antumi:update-check', () => updater?.check())
+ipcMain.handle('antumi:update-check', (event) => ipcGuards.isMainWindow(event) ? updater?.check() : undefined)
 ipcMain.handle('antumi:update-install', (event, confirmed: unknown) => {
-  if (event.sender !== mainWindow?.webContents) return
+  if (!ipcGuards.isMainWindow(event)) return
   const ids = z.array(z.string().min(1)).nonempty().optional().safeParse(confirmed)
   // The state it leaves, so the window that asked can offer to stop what blocked it.
   if (ids.success) return updater?.install(ids.data).then(() => updater.current())
 })
-ipcMain.handle('antumi:update-skip', (_event, version: unknown) => updater?.skip(typeof version === 'string' ? version : null))
+ipcMain.handle('antumi:update-skip', (event, version: unknown) => ipcGuards.isMainWindow(event) ? updater?.skip(typeof version === 'string' ? version : null) : undefined)
 ipcMain.handle('antumi:update-automatic', (event, automatic: unknown) => {
-  if (event.sender !== mainWindow?.webContents || typeof automatic !== 'boolean') return
+  if (!ipcGuards.isMainWindow(event) || typeof automatic !== 'boolean') return
   return updater?.setAutomatic(automatic)
 })
-ipcMain.handle('antumi:update-prerelease', (_event, prerelease: unknown) => updater?.setPrerelease(prerelease === true))
+ipcMain.handle('antumi:update-prerelease', (event, prerelease: unknown) => ipcGuards.isMainWindow(event) ? updater?.setPrerelease(prerelease === true) : undefined)
 
 // One reading at a time, so the last told is the latest; asking while one waits its turn adds none.
 let daemonBuildsRead = Promise.resolve()
@@ -1170,9 +1234,25 @@ const primary = !app.isPackaged || app.requestSingleInstanceLock()
 if (!primary) {
   app.quit()
 }
-app.on('second-instance', () => {
-  if (mainWindowInitialized && !appQuitting) revealMainWindow()
+// A conversation linked to from another app: macOS tells of the link, before the app is ready when the
+// link started it; elsewhere it is an argument of the launch.
+const conversationLinks = new ConversationLinks()
+function followConversationLink(args: readonly string[]): void {
+  if (!conversationLinks.receive(args) || !mainWindowInitialized) return
+  const win = bringMainWindowUp()
+  // One still loading asks for it by itself.
+  win?.webContents.send('antumi:conversation-linked')
+}
+app.on('open-url', (event, url) => {
+  event.preventDefault()
+  followConversationLink([url])
 })
+if (primary && process.platform !== 'darwin') conversationLinks.receive(process.argv)
+app.on('second-instance', (_event, argv) => {
+  if (mainWindowInitialized && !appQuitting) revealMainWindow()
+  followConversationLink(argv)
+})
+ipcMain.handle('antumi:take-linked-conversation', (event) => fromMain(event.sender) ? conversationLinks.take() : null)
 
 void app.whenReady().then(async () => {
   if (!primary) return
@@ -1233,7 +1313,7 @@ void app.whenReady().then(async () => {
   createSystemTray()
   mainWindowInitialized = true
   createWindow()
-  void removeUpdateLeftovers()
+  void removeUpdateLeftovers('launch')
   // Beside the backends: each core is let in as it comes up.
   void (async () => {
     const partitions = await BrowserPartitions.load(join(app.getPath('userData'), 'browser-partitions.json'), await backend.browserOwner())
@@ -1281,6 +1361,7 @@ app.on('before-quit', (event) => {
   session.defaultSession.flushStorageData()
   panelWindows.beginQuit()
   voiceService.dispose()
+  readAloudService.dispose()
   updater?.stop()
   backend.stop()
   if (shuttingDown) return

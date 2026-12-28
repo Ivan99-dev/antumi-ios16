@@ -180,7 +180,7 @@ exports[`draws browser as before 1`] = `
 <div class="settings-row">
 <div class="settings-row-text">
 <div id="id2" class="settings-row-label">Always allowed sites</div>
-<p class="settings-row-description">Opened without asking. Add one with “Always allow this site” on the confirmation card.</p>
+<p class="settings-row-description">Opened without asking; unattended runs, such as routines, open only these. You can also add one on the confirmation card.</p>
 </div>
 <div class="settings-row-control">
 </div>
@@ -980,8 +980,8 @@ exports[`draws general as before 1`] = `
 </div>
 <div class="settings-row">
 <div class="settings-row-text">
-<div id="id2" class="settings-row-label">Pause background animations</div>
-<p class="settings-row-description">Uses fewer resources.</p>
+<div id="id2" class="settings-row-label">Background animations</div>
+<p class="settings-row-description">Keep looping animations playing while the window is in the background.</p>
 </div>
 <div class="settings-row-control">
 <label class="switch">
@@ -1195,7 +1195,7 @@ exports[`draws usage as before 1`] = `
 <div class="settings-row">
 <div class="settings-row-text">
 <div id="id4" class="settings-row-label">Show service-wide reset announcements</div>
-<p class="settings-row-description">Show quota resets announced for everyone by OpenAI and others. Data from LimitReset; no account information is sent.</p>
+<p class="settings-row-description">Show quota resets announced for everyone by OpenAI and others. Data from LimitReset, Claude Reset and other public trackers; no account information is sent.</p>
 </div>
 <div class="settings-row-control">
 <label class="switch">
@@ -1306,7 +1306,7 @@ exports[`lists the sections as before 1`] = `
 <button type="button" class="settings-nav-item">
 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Chats</button>
 <button type="button" class="settings-nav-item">
-<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Voice input</button>
+<svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Voice</button>
 <button type="button" class="settings-nav-item">
 <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">Project</button>
 </div>

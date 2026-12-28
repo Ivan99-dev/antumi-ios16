@@ -60,6 +60,30 @@ it('removes stale caller and inherited overrides while keeping unrelated launch 
   setActiveAgentProxy(value)
   expect(applyActiveAgentProxy('dsh').unsetEnv).toContain('npm_config_proxy')
 })
+it('tracks only OS-controlled launches and ignores a failed proxy lookup', async () => {
+  let port = 7897
+  const mac: ProxyHost = { platform: 'darwin', env: {}, run: async () => {
+    if (!port) throw new Error('scutil failed')
+    return `HTTPSEnable : 1\nHTTPSProxy : 127.0.0.1\nHTTPSPort : ${port}`
+  } }
+  const config = AgentProxySettings.parse({ mode: 'system', agents: { codex: 'noProxy' } })
+  const value = service(config, mac)
+  await value.start()
+  const key = value.systemProxyKey('claude')
+  expect(key).toBeDefined()
+  expect(value.systemProxyKey('codex')).toBeUndefined()
+  expect(value.systemProxyKey('claude', { https_proxy: 'http://account:80' })).toBeUndefined()
+  const inherited = service(config, { ...mac, env: { HTTPS_PROXY: 'http://env:80' } })
+  await inherited.start()
+  expect(inherited.systemProxyKey('claude')).toBeUndefined()
+  port++
+  await value.ensureFresh(0)
+  expect(value.systemProxyKey('claude')).toBeDefined()
+  expect(value.systemProxyKey('claude')).not.toBe(key)
+  port = 0
+  await value.ensureFresh(0)
+  expect(value.systemProxyKey('claude')).toBeUndefined()
+})
 it('reports redacted OS, inherited, and draft global settings and applies updates immediately', async () => {
   let reads = 0
   const value = service(settings('system'), { platform: 'win32', env: { HTTPS_PROXY: 'http://env:secret@env:80' }, run: async () => { reads++; return '    ProxyEnable    REG_DWORD    0x1\n    ProxyServer    REG_SZ    user:secret@os:8080' } })
@@ -226,6 +250,13 @@ it.each([
   ['ECONNRESET', 'network-error']
 ] as const)('classifies nested proxy errors: %s', (code, expected) => {
   expect(proxyTestErrorCode(new Error('fetch failed', { cause: Object.assign(new Error('request failed'), { code }) }))).toBe(expected)
+})
+
+it.each([
+  ['ECONNREFUSED', 'connect ECONNREFUSED 127.0.0.1:40712', 'connection-refused'],
+  ['ENOTFOUND', 'getaddrinfo ENOTFOUND proxy407.corp', 'dns-error']
+] as const)('does not read a 407 in an address as a proxy asking for a password: %s', (code, message, expected) => {
+  expect(proxyTestErrorCode(new Error('fetch failed', { cause: Object.assign(new Error(message), { code }) }))).toBe(expected)
 })
 
 it.each(['win32', 'linux'] as const)('materializes the caller inherited environment on %s', (platform) => {

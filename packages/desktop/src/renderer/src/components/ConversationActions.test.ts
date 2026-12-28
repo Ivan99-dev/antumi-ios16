@@ -9,7 +9,9 @@ import { useInitialMessages } from '../initial-messages'
 import { resetDismissedPetFailures, useDismissedPetFailures } from '../pet-dismissed-failures'
 import { useConfirmDialog } from '../confirm-dialog'
 import { t } from '../i18n'
-import { archiveConversation, continueConversation, ConversationContextMenu, deleteConversation, copyConversationId, newConversationFrom, sendToNewConversation } from './ConversationActions'
+import { archiveConversation, continueConversation, ConversationContextMenu, deleteConversation, copyConversationId, copyConversationLink, newConversationFrom, newConversationInProject, sendToNewConversation } from './ConversationActions'
+import { DEFAULT_HOST_PREFERENCES, useHostPreferences } from '../host-preferences'
+import { setProjectAdditionalFolders } from '../project-settings'
 import { ConversationDraft } from './ConversationDraft'
 import { ConversationView } from './ConversationView'
 import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
@@ -65,6 +67,7 @@ function connect(features = ['conversation-configuration', 'chat-options']) {
 beforeEach(() => {
   testCore.setState(testCore.getInitialState(), true)
   useWindow.setState(useWindow.getInitialState(), true)
+  useHostPreferences.of(TEST_HOST).setState(DEFAULT_HOST_PREFERENCES, true)
   resetDismissedPetFailures()
 })
 afterEach(() => {
@@ -422,6 +425,13 @@ describe('send to a new conversation', () => {
     expect(writeText).toHaveBeenCalledWith(source.id)
   })
 
+  it('copies a link to the conversation that says nothing of it but its id', () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { userAgent: 'Mac', platform: 'MacIntel', clipboard: { writeText } })
+    copyConversationLink(source.id)
+    expect(writeText).toHaveBeenCalledWith(`https://antumi.top/open/?lk_jump_to_browser=true#${source.id}`)
+  })
+
 })
 
 describe('archive a conversation', () => {
@@ -519,5 +529,13 @@ describe('delete a conversation', () => {
     await vi.waitFor(() => expect(useConfirmDialog.getState().asking?.message).toBe('删除这条会话及其聊天记录？项目目录或 Antumi 托管目录都会保留，不会改动其中的文件。'))
     useConfirmDialog.getState().asking?.answer(false)
     expect(await deleting).toBe(false)
+  })
+})
+
+describe('newConversationInProject', () => {
+  it('opens a draft with the project primary folder and any saved additional source folders', async () => {
+    setProjectAdditionalFolders(TEST_HOST, '/code/app', ['/code/shared', '/code/docs'])
+    await newConversationInProject(TEST_HOST, '/code/app')
+    expect(useWindow.getState().conversationDraftProjects?.paths).toEqual(['/code/app', '/code/shared', '/code/docs'])
   })
 })

@@ -1,5 +1,6 @@
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { AgentCall, AgentProfile, AgentUsage, AgentWork, ChatItem, Conversation, Environment, MobileAccounts, ModelProvider, RoutineSummary, RpcParams, ScheduledRun, Task, TaskCall, TodoGroup } from '@antumi/protocol'
+import { AgentMemory } from '@antumi/protocol'
 import type { RpcHandlers } from '../../core/src/rpc-server'
 import { Rejection } from '../../core/src/rejection'
 import { Session, failureText, readCache, type SessionStore } from '../entry/src/main/ets/session/session'
@@ -138,6 +139,9 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
   let reads: number[]
   let switched: Array<string | null>
   let steps: string[]
+  // Why the computer refuses each send in turn; once it is empty, they go.
+  let refusals: string[]
+  let reading: () => Conversation
   let tasks: Task[]
   let created: RpcParams<'tasks.create'>[]
   let upload: { size: number; chunks: Array<{ offset: number; bytes: Buffer }> } | null
@@ -168,6 +172,8 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     reads = []
     switched = []
     steps = []
+    refusals = []
+    reading = () => held
     tasks = [task({ id: 'task-1', title: 'Ship the phone app', status: 'pending', launch: { permissionMode: 'acceptEdits' } }), task({ id: 'task-2', title: 'Write docs', status: 'review', dependsOn: [] })]
     upload = null
     created = []
@@ -175,10 +181,13 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     const implemented: Partial<RpcHandlers> = {
       'conversations.list': () => [held],
       'conversations.watchChat': () => ({ items: ITEMS, before: null }),
+      'conversations.get': () => reading(),
       'conversations.unwatchChat': () => ({ ok: true }),
       'conversations.send': (params) => {
         sent.push(params)
         steps.push(`send ${params.id}`)
+        const refusal = refusals.shift()
+        if (refusal !== undefined) throw new Rejection(refusal)
         return { ok: true }
       },
       'conversations.respond': (params) => {
@@ -341,6 +350,8 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(answered).toEqual([{ id: ID, requestId: 'req-1', decision: 'allow' }])
     expect(await phone.respond(ID, 'q-1', 'allow', null, null, new Map([['which', ['b']]]))).toBe(true)
     expect(answered[1]).toEqual({ id: ID, requestId: 'q-1', decision: 'allow', answers: { which: ['b'] } })
+    expect(await phone.respond(ID, 'ask-user:proposal:1', 'allow', null, null, new Map([['q1', ['创建']]]), true)).toBe(true)
+    expect(answered[2]).toEqual({ id: ID, requestId: 'ask-user:proposal:1', decision: 'allow', answers: { q1: ['创建'] }, shownInFull: true })
   })
 
   it('starts a stopped conversation before sending, and says so when the computer refuses', async () => {
@@ -355,6 +366,45 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     // Not implemented in this test computer: core refuses, and the user is told.
     await phone.interrupt(ID)
     expect(phone.notice).toMatch(/^出错了：/)
+  })
+
+  it.each([
+    { name: 'a conversation', refused: ['chat-not-running'], resumed: `continue ${ID}`, sends: 2, phase: 'sent' },
+    { name: 'a task', ofTask: true, refused: ['task-chat-needs-resume'], resumed: 'task.resume task-1', sends: 2, phase: 'sent' },
+    { name: 'a task whose agent just went', ofTask: true, refused: ['chat-not-running'], resumed: 'task.resume task-1', sends: 2, phase: 'sent' },
+    { name: 'one refused twice', refused: ['chat-not-running', 'chat-not-running'], resumed: `continue ${ID}`, sends: 2, phase: 'failed' },
+    { name: 'a message into the turn', steer: true, refused: ['chat-not-running'], resumed: null, sends: 1, phase: 'failed' },
+    { name: 'another refusal', refused: ['chat-busy'], resumed: null, sends: 1, phase: 'failed' },
+    { name: 'one already started for it', stopped: true, refused: ['chat-not-running'], resumed: `continue ${ID}`, sends: 1, phase: 'failed' }
+  ])('starts a conversation it still held as running once, and sends the same message again: $name', async ({ ofTask, stopped, steer, refused, resumed, sends, phase }) => {
+    if (ofTask) tasks[0] = task({ status: 'running', conversationId: ID })
+    held = conversation({ ...(ofTask ? { taskId: 'task-1' } : {}), ...(stopped ? { sessionId: null } : {}), chat: { turn: 'running' } })
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.conversations.size > 0 && phone.tasks.size > 0 ? true : undefined))
+    refusals = [...refused]
+    phone.submit(ID, 'go on', [], steer ?? false)
+    const message = phone.chatItems(ID).at(-1)!
+    await until(() => (phone.delivery(ID, message.id)?.phase === phase ? true : undefined))
+    expect(sent).toHaveLength(sends)
+    if (sends === 2) expect(sent[1]).toEqual(sent[0])
+    expect(steps.filter((step) => !step.startsWith('send'))).toEqual(resumed === null ? [] : [resumed])
+  })
+
+  it.each([false, true])('reads a chat\'s state again on opening it, never over a newer change (%s)', async (newer) => {
+    held = conversation({ chat: { turn: 'running' } })
+    const phone = session()
+    await paired(phone)
+    await until(() => (phone.conversations.size > 0 ? true : undefined))
+    reading = () => {
+      if (newer) computer.server.broadcast('conversations.changed', { conversation: conversation({ sessionId: 'session-3' }) })
+      return conversation({ sessionId: null, chat: null })
+    }
+    await phone.watch(ID)
+    await until(() => (phone.conversations.get(ID)?.sessionId !== 'session-1' ? true : undefined))
+    // The answer has come by the time a later request has its own.
+    await phone.watch(ID)
+    expect(phone.conversations.get(ID)?.sessionId).toBe(newer ? 'session-3' : null)
   })
 
   it.each([
@@ -1276,6 +1326,54 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     expect(asked).toEqual([])
   })
 
+  it.each(['operate', 'view'] as const)('counts and lists what waits in an agent\'s memory for a phone that may %s, which settles it only where it operates', async (access) => {
+    await computer.close()
+    const AGENT = '11111111-1111-4111-8111-111111111111'
+    const OTHER = '22222222-2222-4222-8222-222222222222'
+    const entry = AgentMemory.parse({ id: 'm1', profileId: AGENT, project: null, text: '用中文回复', origin: 'agent', status: 'pending', source: null, createdAt: 1, updatedAt: 1 })
+    let memories = [entry, { ...entry, id: 'm2', text: '先跑测试' }]
+    const asked: string[] = []
+    computer = await startComputer({
+      'conversations.list': () => [held], 'tasks.list': () => [], 'usage.list': () => [],
+      'agentMemories.pending': () => ({ counts: { [AGENT]: memories.filter((each) => each.status === 'pending').length, [OTHER]: 1 } }),
+      'agentMemories.list': () => ({ memories, enabled: true }),
+      'agentMemories.accept': ({ id }) => {
+        asked.push(`accept ${id}`)
+        memories = memories.map((each) => each.id === id ? { ...each, status: 'active' as const } : each)
+        return memories.find((each) => each.id === id)!
+      },
+      'agentMemories.remove': ({ id }) => {
+        asked.push(`remove ${id}`)
+        memories = memories.filter((each) => each.id !== id)
+        return { ok: true as const }
+      }
+    }, null, ['mobile-agent-memories'])
+    const phone = session()
+    const pairing = await computer.mobile.beginPairing()
+    const pairingDone = phone.pair(pairing.uri, () => {})
+    await until(() => computer.mobile.status().pairing?.request ?? undefined)
+    computer.mobile.confirmPairing(pairing.id, access)
+    expect(await pairingDone).toBeNull()
+    await until(() => (phone.memoryPending !== null ? true : undefined))
+    expect([phone.memoriesWaiting(AGENT), phone.memoriesWaiting(OTHER)]).toEqual([2, 1])
+    phone.showMemories(AGENT)
+    await until(() => (phone.memoriesOf(AGENT) !== null ? true : undefined))
+    expect(phone.memoriesOf(AGENT)!.memories.map((each) => each.pending)).toEqual([true, true])
+    if (access === 'view') {
+      // Core refuses it, whatever the page offers.
+      expect([await phone.acceptMemory(AGENT, 'm1'), await phone.removeMemory(AGENT, 'm2'), asked.length]).toEqual([false, false, 0])
+      return
+    }
+    expect(await phone.acceptMemory(AGENT, 'm1')).toBe(true)
+    expect(await phone.removeMemory(AGENT, 'm2')).toBe(true)
+    expect(phone.memoriesOf(AGENT)!.memories.map((each) => `${each.id}:${each.pending}`)).toEqual(['m1:false'])
+    // A change made elsewhere: the count from the notice, the list on screen read again.
+    memories = []
+    computer.server.broadcast('agentMemories.changed', { profileId: AGENT, pending: 0 })
+    await until(() => (phone.memoriesOf(AGENT)!.memories.length === 0 ? true : undefined))
+    expect([phone.memoriesWaiting(AGENT), phone.memoriesWaiting(OTHER)]).toEqual([0, 1])
+  })
+
   it('asks a computer too old for saved agents and routines nothing about them', async () => {
     await computer.close()
     const asked: string[] = []
@@ -1285,7 +1383,8 @@ describe('the HarmonyOS app\'s session against the real gateway', () => {
     }
     computer = await startComputer({
       'conversations.list': () => [held], 'tasks.list': () => [], 'usage.list': () => [], 'system.environment': () => ENVIRONMENT,
-      'agentProfiles.list': ask('agentProfiles.list'), 'mobile.routines': ask('mobile.routines'), 'mobile.chatDefaults': ask('mobile.chatDefaults')
+      'agentProfiles.list': ask('agentProfiles.list'), 'mobile.routines': ask('mobile.routines'), 'mobile.chatDefaults': ask('mobile.chatDefaults'),
+      'agentMemories.pending': ask('agentMemories.pending')
     })
     const phone = session()
     await paired(phone)

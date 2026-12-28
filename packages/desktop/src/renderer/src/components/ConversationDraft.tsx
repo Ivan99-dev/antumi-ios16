@@ -7,6 +7,7 @@ import { accountsSupported, activeAccount, agentDescriptor, isAuthoritativeCatal
 import { retryChatSettings, retryEnvironment, useCodingRulesEnabled, startupDeadline, useReadsByInstruction, reusableAgentAccount, reusableAgentProfile, selectConversation, useChatImagesSupported, useChatOptionsSupported, useConversationWorktreesSupported, useCore, useDiscussionModelProvidersSupported, useFileMentionsSupported, usePastedTextSupported, useProductHelpEnabled, useSourceInvestigateSupported, useStartBranchSupported, useHostKey, usePerform } from '../core-store'
 import { type DraftCarry, closeConversationDraft, showError, switchDraftMode, useWindow } from '../window-store'
 import { openHostSettings } from '../front-host'
+import { ChatBackdrop } from './ChatBackdrop'
 import { DraftRulesControl, type DraftCodingRulesSelection } from './DraftRulesControl'
 import { keepHeldPastes, lostPastes, useComposerFiles } from '../composer-files'
 import { OtherProjectsHint } from './OtherProjectsHint'
@@ -63,6 +64,9 @@ import { inShort, useHostPlace } from '../host-place'
 import { ChangedHint, leftNote, ProjectsHint } from './ChangedHint'
 import { HostPicker } from './HostPicker'
 import { hostsReady } from '../host-ready'
+import { festivalOn } from '../festivals'
+import { OccasionOrnament } from './OccasionOrnament'
+import { StarPrompt } from './StarPrompt'
 
 type DraftPicks = Record<string, { model?: string; effort?: string; serviceTier?: string }>
 type DraftCatalog = ChatCatalog | null | 'failed' | 'retrying' | 'unsupported'
@@ -211,6 +215,7 @@ export function ConversationDraft() {
   // The title greets by the time of day until the user picks an agent, then names it.
   const [agentPicked, setAgentPicked] = useState(false)
   const [hour] = useState(() => new Date().getHours())
+  const [festival] = useState(() => festivalOn(new Date(), getLanguage()))
   const [agent, setAgent] = useState<AgentKind | null>(() => draftProfile?.agent ?? initial?.agent ?? carry?.agent ?? defaultAgent(host, coreOf(host).getState().tasks, coreOf(host).getState().conversations))
   const profile = draftProfile?.agent === agent ? draftProfile : null
   // Asked for again while the page is open (another project's ＋), it takes the new ones.
@@ -754,6 +759,7 @@ export function ConversationDraft() {
   )
   return (
     <section className="detail terminal-view conversation-view" aria-label={title}>
+      <ChatBackdrop />
       <header className="detail-header conversation-header">
         <span className="terminal-view-title">{issue ? t('ConversationDraft.investigateIssue') : title}</span>
         <div className="toolbar">
@@ -785,7 +791,7 @@ export function ConversationDraft() {
                   <h2 className="chat-draft-title">{profile.name}</h2>
                   {profile.description && <p className="chat-draft-profile-description muted">{profile.description}</p>}
                 </div>
-              ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : agent && agentPicked ? t('ConversationDraft.askAgent', { agent: agentLabel(agent) }) : t('ConversationDraft.greeting', { part: hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening' })}</h2>}
+              ) : <h2 className="chat-draft-title">{issue ? t('ConversationDraft.chooseInvestigationAgent') : agent && agentPicked ? t('ConversationDraft.askAgent', { agent: agentLabel(agent) }) : festival ? t('ConversationDraft.festivalGreeting', { festival }) : t('ConversationDraft.greeting', { part: hour < 5 ? 'night' : hour < 12 ? 'morning' : hour < 18 ? 'afternoon' : 'evening' })}</h2>}
               {!profile && agentChoices.length > 1 && <DraftAgentCards cards={agentCards()} agent={agent} disabled={busy} onPick={pickAgent} />}
               {(issue || from) && (
                 <p className="chat-draft-hint muted">
@@ -835,6 +841,7 @@ export function ConversationDraft() {
                 />
               )}
               {moved?.rules === 'picked' && told.rules && rulesEnabled && <ChangedHint now={t('HostChoice.defaultRules')} was={t('HostChoice.theseRules')} />}
+              {!issue && !helpDraft && <OccasionOrnament festival={festival} />}
             </div>
             <div
               className="chat-input-card"
@@ -954,6 +961,7 @@ export function ConversationDraft() {
                 {permissionNote.text}
               </p>
             )}
+            {!issue && !helpDraft && !waitingForPermission && !waitingForBackend && !catalogFailed && !catalogIsSlow && <StarPrompt />}
           </div>
           <div className="chat-draft-tail" aria-hidden="true" />
         </div>

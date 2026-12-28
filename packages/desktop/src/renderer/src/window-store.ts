@@ -8,6 +8,7 @@ import { closePanelWindow, focusPanelWindow, sendPanelCommand } from './desktop-
 import type { FileScope } from './file-tabs'
 import type { ChatEdit, InspectorFile } from './inspector-file'
 import type { PluginPageRef } from './plugin-pages'
+import { arrived, NO_AUTO_PANELS, toggledByUser, type Arrival, type AutoPanels } from './plugin-panel-when'
 import type { SearchCategory } from './search-palette'
 import { exclusivePanels } from './side-panels'
 import type { TodoLocateTarget } from './todo-chat-locate'
@@ -25,6 +26,9 @@ export type Section = 'tasks' | 'conversations' | 'discussions' | 'squads' | 'pl
 
 // What this window shows and how it is laid out, one for the window however many cores it talks to.
 // What a core says is in core-store: a field belongs there if a second core would bring another one.
+// The page the market was opened over (nonChatPage), and the dock and inspectors beside it.
+type MarketLeft = { page: string | null; panels: UtilityPanelKind[]; inspectorOpen: boolean; conversationInspectorOpen: boolean }
+
 export type WindowState = {
   section: Section
   selectedConversationId: string | null
@@ -43,6 +47,8 @@ export type WindowState = {
   // tab last shown; a chat task's plan tab shows taskInspectorPlan (an item key; null: the newest).
   inspectorOpen: boolean
   taskInspectorTab: InspectorTab
+  // Whose pull request panel is to open (a task's or conversation's id), as from a notification.
+  pullRequestWanted: string | null
   taskInspectorPlan: string | null
   // A conversation's, which the user opens, or a plan the agent proposes; on the tab last shown.
   conversationInspectorOpen: boolean
@@ -76,6 +82,13 @@ export type WindowState = {
   // The host the routines' page was opened from, where a new one is made; null where nothing said.
   routinesHost: HostKey | null
   overviewOpen: boolean
+  // The plugin market lies over whatever is open, which stays as it was for when it closes. Its own
+  // layout, begun afresh each time: the menu as icons or with names, or nothing of the window but it.
+  marketOpen: boolean
+  marketMenuWide: boolean
+  marketFocused: boolean
+  // What was put away as it opened; null while it never has.
+  marketLeft: MarketLeft | null
   // The getting-started guide stands in the overview's place until anything else is opened.
   guideOpen: boolean
   terminalPanelOpen: boolean
@@ -101,6 +114,8 @@ export type WindowState = {
   utilityPanelOrder: UtilityPanelKind[]
   // Whose plugin each plugin panel shows: two hosts may have the same plugin.
   pluginPanelHosts: Partial<Record<PluginPanelKind, HostKey>>
+  // The plugin panels Antumi showed by itself, and those the user put away (plugin-panel-when.ts).
+  autoPanels: AutoPanels
   // The plugin panel shown alone in the dock, if one is.
   pluginPanelMaximized: PluginPanelKind | null
   activeTerminalId: string | null
@@ -166,6 +181,7 @@ export const useWindow = create<WindowState>()(() => ({
   view: 'detail',
   inspectorOpen: false,
   taskInspectorTab: 'changes',
+  pullRequestWanted: null,
   taskInspectorPlan: null,
   conversationInspectorOpen: false,
   conversationInspectorTab: 'changes',
@@ -187,6 +203,10 @@ export const useWindow = create<WindowState>()(() => ({
   routinesTab: 'routines',
   routinesHost: null,
   overviewOpen: true,
+  marketOpen: false,
+  marketMenuWide: false,
+  marketFocused: false,
+  marketLeft: null,
   guideOpen: false,
   terminalPanelOpen: false,
   terminalMaximized: false,
@@ -203,6 +223,7 @@ export const useWindow = create<WindowState>()(() => ({
   panelWindowHosts: {},
   utilityPanelOrder: [],
   pluginPanelHosts: {},
+  autoPanels: NO_AUTO_PANELS,
   pluginPanelMaximized: null,
   activeTerminalId: null,
   conversationDraftHost: null,
@@ -238,6 +259,7 @@ export const useWindow = create<WindowState>()(() => ({
 // explicitly, for example the terminal while installing an agent from settings.
 function nonChatPage(s: WindowState): string | null {
   if (s.settingsOpen) return 'settings'
+  if (s.marketOpen) return 'market'
   if (s.overviewOpen) return 'overview'
   if (s.inboxOpen) return 'inbox'
   if (s.worktreesOpen) return 'worktrees'
@@ -252,6 +274,13 @@ function nonChatPage(s: WindowState): string | null {
 // One side of the room beside the content at a time: the terminal, ports or files panel, or an inspector.
 useWindow.subscribe((next, previous) => {
   const page = nonChatPage(next)
+  const left = previous.marketOpen && !next.marketOpen ? next.marketLeft : null
+  if (left && left.page === page) {
+    // One moved to a window of its own meanwhile stays there.
+    const panels = left.panels.filter((kind) => !next.panelWindows.some((out) => out === kind))
+    useWindow.setState({ ...utilityPanels(next, panels, false), inspectorOpen: left.inspectorOpen, conversationInspectorOpen: left.conversationInspectorOpen })
+    return
+  }
   if (page !== null && page !== nonChatPage(previous)) {
     useWindow.setState({ ...utilityPanels(next, [], false), inspectorOpen: false, conversationInspectorOpen: false, chatTodoReveal: null })
     return
@@ -261,10 +290,34 @@ useWindow.subscribe((next, previous) => {
 })
 
 export function setSettingsOpen(open: boolean, section: string | null = null, codingRulesProject: WindowState['settingsCodingRulesProject'] = null): void {
-  useWindow.setState({ settingsOpen: open, settingsSection: section, settingsCodingRulesProject: codingRulesProject, ...(open ? { overviewOpen: false } : {}) })
+  useWindow.setState({ settingsOpen: open, settingsSection: section, settingsCodingRulesProject: codingRulesProject, ...(open && !useWindow.getState().marketOpen ? { overviewOpen: false } : {}) })
 }
 
-const PAGES_CLOSED = { settingsOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false } as const
+// The market over what is open now. Nothing selected or drafted is touched, so leaving it for the
+// same page finds that as it was, with the panels beside it.
+export function openMarket(): void {
+  useWindow.setState((s) => s.marketOpen ? { settingsOpen: false } : {
+    marketOpen: true, marketMenuWide: false, marketFocused: false, settingsOpen: false,
+    marketLeft: {
+      page: nonChatPage(s),
+      // Those Antumi opened by itself come back by themselves.
+      panels: visibleUtilityPanelOrder(s.utilityPanelOrder, openPanels(s)).filter((kind) => !isPluginPanel(kind) || !s.autoPanels.shown.includes(kind)),
+      inspectorOpen: s.inspectorOpen, conversationInspectorOpen: s.conversationInspectorOpen
+    }
+  })
+}
+
+// Back to where it was opened from: the plugin settings, or the page under it.
+export function closeMarket(): void {
+  useWindow.setState((s) => ({ marketOpen: false, ...(s.marketLeft?.page === 'settings' ? { settingsOpen: true, settingsSection: 'plugins' } : {}) }))
+}
+
+// Filling the window puts away what stands beside it; a panel opened from there shows beside it again.
+export function setMarketFocused(focused: boolean): void {
+  useWindow.setState((s) => ({ marketFocused: focused, ...(focused ? utilityPanels(s, [], false) : {}) }))
+}
+
+const PAGES_CLOSED = { settingsOpen: false, marketOpen: false, worktreesOpen: false, routinesOpen: false, overviewOpen: false, inboxOpen: false } as const
 
 export function selectSquad(id: string | null, draft = false): void {
   useWindow.setState({ section: 'squads', agentProfilesTab: 'squads', selectedSquadId: id, squadDraft: draft, ...PAGES_CLOSED })
@@ -310,7 +363,7 @@ export function setInboxTab(host: HostKey, key: string): void {
 }
 
 export function setWorktreesOpen(open: boolean): void {
-  useWindow.setState(open ? { worktreesOpen: true, routinesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false } : OVERVIEW)
+  useWindow.setState(open ? { worktreesOpen: true, routinesOpen: false, overviewOpen: false, inboxOpen: false, marketOpen: false, settingsOpen: false } : OVERVIEW)
 }
 
 // The reservations are a tab of the routines' page: what runs once, beside what runs again.
@@ -321,11 +374,11 @@ export function setSchedulesOpen(open: boolean, host?: HostKey): void {
 // Without a tab, the page opens on the one it was left on. `host`: whose routines it is opened for.
 export function setRoutinesOpen(open: boolean, tab?: RoutinesTab, host?: HostKey): void {
   if (!open) return openOverview()
-  useWindow.setState((w) => ({ routinesOpen: true, routinesHost: host ?? (w.routinesOpen ? w.routinesHost : null), ...(tab ? { routinesTab: tab } : {}), worktreesOpen: false, overviewOpen: false, inboxOpen: false, settingsOpen: false }))
+  useWindow.setState((w) => ({ routinesOpen: true, routinesHost: host ?? (w.routinesOpen ? w.routinesHost : null), ...(tab ? { routinesTab: tab } : {}), worktreesOpen: false, overviewOpen: false, inboxOpen: false, marketOpen: false, settingsOpen: false }))
 }
 
 export function useSchedulesOpen(): boolean {
-  return useWindow((s) => s.routinesOpen && s.routinesTab === 'schedules')
+  return useWindow((s) => s.routinesOpen && !s.marketOpen && s.routinesTab === 'schedules')
 }
 
 export function closeConversationDraft(): void {
@@ -336,7 +389,7 @@ export function closeConversationDraft(): void {
 // but a task, which goes back to the task board.
 const OVERVIEW = {
   overviewOpen: true, guideOpen: false, section: 'tasks', selectedId: null, selectedConversationId: null, conversationDraft: false,
-  squadDraft: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false, settingsOpen: false
+  squadDraft: false, inboxOpen: false, worktreesOpen: false, routinesOpen: false, marketOpen: false, settingsOpen: false
 } as const
 
 export function openOverview(): void {
@@ -349,6 +402,7 @@ export function dropConversationDraft(): void {
   useWindow.setState((s) => s.section !== 'conversations' ? { conversationDraft: false } : {
     ...OVERVIEW,
     settingsOpen: s.settingsOpen,
+    marketOpen: s.marketOpen,
     inboxOpen: s.inboxOpen,
     worktreesOpen: s.worktreesOpen,
     routinesOpen: s.routinesOpen,
@@ -366,13 +420,13 @@ export function openStats(): void {
 }
 
 export function useStatsOpen(): boolean {
-  return useWindow((s) => s.overviewOpen && !s.guideOpen && s.overviewView === 'stats')
+  return useWindow((s) => s.overviewOpen && !s.marketOpen && !s.guideOpen && s.overviewView === 'stats')
 }
 
 // The task board stands where a task would: the tasks section with none open and no page over it.
 export function useTaskBoardOpen(): boolean {
   return useWindow((s) => s.section === 'tasks' && s.selectedId === null && !s.inboxOpen && !s.worktreesOpen
-    && !s.routinesOpen && !s.overviewOpen && !s.settingsOpen)
+    && !s.routinesOpen && !s.overviewOpen && !s.marketOpen && !s.settingsOpen)
 }
 
 // --- Inspectors ---
@@ -540,7 +594,24 @@ function pluginPanelOpen(s: WindowState, host: HostKey, kind: PluginPanelKind): 
 // A plugin's panel (a view with slot 'panel'): open or put away, as a built-in one is.
 export function togglePluginPanel(host: HostKey, plugin: string, view: string): void {
   const kind = pluginPanelKind(plugin, view)
-  useWindow.setState((s) => pluginPanelOpen(s, host, kind) ? hiddenUtilityPanel(s, kind) : { ...shownUtilityPanel(s, kind), pluginPanelHosts: { ...s.pluginPanelHosts, [kind]: host } })
+  useWindow.setState((s) => pluginPanelOpen(s, host, kind)
+    ? { ...hiddenUtilityPanel(s, kind), autoPanels: toggledByUser(s.autoPanels, kind, false) }
+    : { ...shownUtilityPanel(s, kind), pluginPanelHosts: { ...s.pluginPanelHosts, [kind]: host }, autoPanels: toggledByUser(s.autoPanels, kind, true) })
+}
+
+// The user came to a task or conversation, or left one: the panels that show by themselves follow.
+export function arrivePluginPanels(host: HostKey | null, arrival: Arrival): void {
+  useWindow.setState((s) => {
+    const order = visibleUtilityPanelOrder(s.utilityPanelOrder, openPanels(s))
+    const { autoPanels, open, close } = arrived(s.autoPanels, arrival, { order, maximized: maximizedUtilityPanel(s), inspectorOpen: s.section === 'tasks' ? s.inspectorOpen : s.conversationInspectorOpen })
+    // One left open from another host's task shows this host's plugin from here on.
+    const pluginPanelHosts = { ...s.pluginPanelHosts }
+    if (host !== null) for (const kind of autoPanels.shown) pluginPanelHosts[kind] = host
+    return {
+      autoPanels, pluginPanelHosts,
+      ...(open.length + close.length > 0 ? utilityPanels(s, [...order.filter((kind) => !isPluginPanel(kind) || !close.includes(kind)), ...open], true) : {})
+    }
+  })
 }
 
 export function setPluginPanelMaximized(kind: PluginPanelKind, maximized: boolean): void {

@@ -1,11 +1,13 @@
 import { t } from './i18n'
 import type { ResolvedFile } from '@antumi/protocol'
-import { perform, showFilesPanel, useCore } from './core-store'
+import { openFileInBrowser } from './browser-state'
+import { perform, showFilesPanel, useBrowserSupported, useCore, useHostKey } from './core-store'
 import { showError, useWindow } from './window-store'
-import { canRevealFile, focusPanelWindow, openFile, revealFile, sendPanelCommand } from './desktop-bridge'
-import { fileCandidates, type FileReference } from './file-links'
+import { canBrowseFile, canRevealFile, focusPanelWindow, openFile, revealFile, sendPanelCommand, sendPanelPage } from './desktop-bridge'
+import { fileCandidates, isHtmlPath, type FileReference } from './file-links'
 import { fileScopeKey, fileScopeParams, openedFile, revealedFolder, updateFileTabs, type FileScope } from './file-tabs'
 import { coreOf } from './hosts'
+import { thisPanelKind } from './panel-window-kind'
 import type { HostKey } from '../../shared/backend-location'
 
 // A chat's files: its conversation's folders, and the inspector beside it.
@@ -69,6 +71,11 @@ export async function showChatFile(host: HostKey, scope: FileScope, reference: F
   }
 }
 
+export async function revealChatFile(host: HostKey, scope: FileScope, path: string): Promise<void> {
+  const found = await resolveChatFile(host, scope, { path, line: null })
+  if (found) await revealResolvedFile(host, found)
+}
+
 export async function revealResolvedFile(host: HostKey, file: ResolvedFile): Promise<void> {
   if (!await revealFile(host, [file.path])) showError(t('fileActions.cannotShowIn', { FILE_MANAGER: FILE_MANAGER(), value2: file.path }))
 }
@@ -76,6 +83,17 @@ export async function revealResolvedFile(host: HostKey, file: ResolvedFile): Pro
 export async function openResolvedFile(host: HostKey, file: ResolvedFile): Promise<void> {
   const error = await openFile(host, file.path)
   if (error) showError(error)
+}
+
+export function useOpensInBrowser(path: string): boolean {
+  const host = useHostKey()
+  return useBrowserSupported() && isHtmlPath(path) && canBrowseFile(host)
+}
+
+// A detached files window has no browser panel beside it; the main window opens the page.
+export async function browseResolvedFile(host: HostKey, file: ResolvedFile, conversationId: string | null): Promise<void> {
+  if (!thisPanelKind()) await openFileInBrowser(host, file.path, conversationId)
+  else if (!await sendPanelPage({ host, conversationId, path: file.path })) showError(t('PanelWindow.sendFailed'))
 }
 
 export async function copyFileText(text: string): Promise<void> {

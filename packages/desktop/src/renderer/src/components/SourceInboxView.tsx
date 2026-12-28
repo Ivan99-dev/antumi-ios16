@@ -1,3 +1,5 @@
+import { InboxPriority } from './InboxPriority'
+import { InboxAssignees } from './InboxPeople'
 import { AnalysisStop, SourceFixStatus } from './SourceFixStatus'
 import { AnalysisQuestion } from './SourceQuestion'
 import { SupportActions } from './ContactAuthor'
@@ -15,7 +17,7 @@ import { RowHostMark } from './HostMark'
 import { openConversationDraft, selectConversation, selectTask, setInboxOpen, useCore, useSourceInvestigateSupported, useHostKey, usePerform } from '../core-store'
 import { setInboxTab, useWindow } from '../window-store'
 import { defaultAgent } from '../default-agent'
-import { sourceProblemText } from '../labels'
+import { agentLabel, sourceProblemText } from '../labels'
 import { activeInboxes, inboxKey, inboxTab, inboxTypeFilter, investigationProjects, issueTypes, setInboxTypeFilter, type ActiveInbox } from '../source-inboxes'
 import { settingsSectionOf } from '../source-settings-route'
 import { CloseIcon, GearIcon, InboxIcon, RefreshIcon } from './icons'
@@ -31,16 +33,51 @@ function updatedOn(ms: number): string {
   return date.getFullYear() === new Date().getFullYear() ? day : t('SourceInboxView._1782', { value1: date.getFullYear(), day: day })
 }
 
-function IssueRow({ issue, name, busy, investigating = false, selected = false, panelId, onView, children }: { issue: SourceIssue; name: string; busy: boolean; investigating?: boolean; selected?: boolean; panelId?: string; onView?: (trigger: HTMLButtonElement) => void; children: ReactNode }) {
-  const automation = issue.autoInvestigation
+function issueStage(issue: SourceIssue) {
+  switch (issue.autoInvestigation?.status) {
+    case 'completed': return 'done'
+    case 'running':
+    case 'preparing': return 'doing'
+    case 'waiting-user': return 'waiting'
+    case 'failed': return 'failed'
+    default: return issue.statusCategory
+  }
+}
+
+function IssueRing({ issue, analysis }: { issue: SourceIssue; analysis?: string }) {
+  const stage = issueStage(issue)
   return (
-    <li className="inbox-row" aria-busy={busy || undefined} data-selected={selected || undefined}>
+    <svg className="inbox-ring" data-stage={stage} viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <title>{analysis ? [analysis, issue.status].join(' · ') : issue.status}</title>
+      <circle cx="10" cy="10" r="7.5" strokeDasharray={stage === 'unknown' ? '2 4' : undefined} />
+      {stage === 'doing' && <path d="M10 2.5a7.5 7.5 0 0 1 0 15" />}
+      {stage === 'done' && <path d="M6 10l2.7 2.8 5.4-5.6" />}
+      {stage === 'waiting' && <path d="M8 7.5v5m4-5v5" />}
+      {stage === 'failed' && <path d="M10 6v4.5m0 3.3v.1" />}
+    </svg>
+  )
+}
+
+function IssueRow({ issue, name, busy, investigating = false, selected = false, panelId, onView, children }: { issue: SourceIssue; name: string; busy: boolean; investigating?: boolean; selected?: boolean; panelId?: string; onView?: (trigger: HTMLButtonElement) => void; children: ReactNode }) {
+  const title = useRef<HTMLButtonElement>(null)
+  const automation = issue.autoInvestigation
+  const analysis = automation && autoInvestigationStatus(automation.status, automation.reason)
+  const conversationId = automation?.conversationId ?? issue.conversationId
+  const agent = useCore((state) => conversationId ? state.conversations[conversationId]?.agent : undefined)
+  return (
+    <li className="inbox-row" onClick={(event) => {
+      if (!onView || !title.current || event.defaultPrevented || window.getSelection()?.type === 'Range') return
+      if (event.target instanceof Element && event.target.closest('button, a, input, textarea, select, summary, [role="button"]')) return
+      onView(title.current)
+    }} aria-busy={busy || undefined} data-selected={selected || undefined}>
+      <IssueRing issue={issue} analysis={analysis} />
       <div className="inbox-row-text">
+        {onView ? <button type="button" ref={title} className="inbox-row-title inbox-row-view-title" aria-expanded={selected} aria-controls={panelId} onClick={(event) => onView(event.currentTarget)}>{issue.title}</button> : <div className="inbox-row-title">{issue.title}</div>}
         <div className="inbox-row-meta">
           <a className="inbox-key" href={issue.url} target="_blank" rel="noreferrer" data-tooltip={t('SourceInboxView.openIn', { name: name })} data-tooltip-align="start">
             {issue.key}
           </a>
-          {issue.priority && <span className="inbox-priority">{issue.priority}</span>}
+          {issue.priority && <InboxPriority priority={issue.priority} />}
           {issue.type && <span>{issue.type}</span>}
           <span className="inbox-status" data-category={issue.statusCategory}>
             {issue.status}
@@ -48,20 +85,18 @@ function IssueRow({ issue, name, busy, investigating = false, selected = false, 
           {issue.updatedAt !== null && <span>{tr('SourceInboxView.updated', { value1: updatedOn(issue.updatedAt) })}</span>}
           {issue.conversationId && <SourceCommentBadge target={{ kind: 'conversation', id: issue.conversationId }} />}
         </div>
-        {onView ? <button type="button" className="inbox-row-title inbox-row-view-title" aria-expanded={selected} aria-controls={panelId} onClick={(event) => onView(event.currentTarget)}>{issue.title}</button> : <div className="inbox-row-title">{issue.title}</div>}
         {(automation || investigating) && <div className="inbox-row-automation">
+          {agent && <span>{agentLabel(agent)}</span>}
           {automation
-            ? <span className="inbox-investigating" data-auto-state={automation.status} title={autoInvestigationReason(automation.reason, automation.message, automation) ?? undefined}>{autoInvestigationStatus(automation.status, automation.reason)}</span>
+            ? <span className="inbox-investigating" data-auto-state={automation.status} title={autoInvestigationReason(automation.reason, automation.message, automation) ?? undefined}>{analysis}</span>
             : <span className="inbox-investigating">{t('SourceInboxView.investigating')}</span>}
           {automation && <AnalysisStop run={automation} />}
           {automation && <AnalysisQuestion run={automation} />}
           {automation?.fix && <SourceFixStatus info={automation.fix} runId={automation.id} />}
         </div>}
       </div>
-      <div className="inbox-row-actions">
-        {onView && <button type="button" className="button inbox-view" aria-expanded={selected} aria-controls={panelId} onClick={(event) => onView(event.currentTarget)}>{t('InboxIssueDetail.view')}</button>}
-        {children}
-      </div>
+      <InboxAssignees names={issue.assigneeNames} compact />
+      {!onView && <div className="inbox-row-actions">{children}</div>}
     </li>
   )
 }
@@ -263,10 +298,10 @@ function InboxSection({
           {inbox.dismissed.some((issue) => issue.key === selectedIssue.key)
             ? <button type="button" className="button" disabled={busyKey !== null} onClick={() => void restore(selectedIssue.key)}>{t('SourceInboxView.restore')}</button>
             : <>
-              {!selectedIssue.investigationTaskId && <>
-                <span className="inbox-issue-footer-hint">{t('InboxIssueDetail.footerHint')}</span>
+              <button type="button" className="button ghost inbox-dismiss" disabled={busyKey !== null} onClick={() => void dismiss(selectedIssue.key)}>{t('SourceInboxView.dismiss')}</button>
+              {!selectedIssue.investigationTaskId && (
                 <button type="button" className="button" disabled={busyKey !== null} onClick={() => void importIssue(selectedIssue.key)}>{t('SourceInboxView.importTask')}</button>
-              </>}
+              )}
               {selectedConversationId
                 ? <button type="button" className="button primary" onClick={() => selectConversation(selectedConversationId)}>{t('SourceInboxView.viewConversation')}</button>
                 : investigateSupported && !selectedIssue.investigationTaskId && <button type="button" className="button primary" disabled={busyKey !== null} onClick={() => investigate(selectedIssue)}>{t('SourceInboxView.investigateInChat')}</button>}
@@ -280,12 +315,13 @@ function InboxSection({
 
 // Every task source that is set up and signed in: one section, or a tab each once there are two.
 // A page of its own, opened from the sidebar, so it closes as the overview does.
-function InboxHeader() {
+function InboxHeader({ children }: { children?: ReactNode }) {
   return (
     <header className="worktrees-header">
       <div className="worktrees-heading">
+        <InboxIcon />
         <h2>{t('InboxEntry.inbox_1125')}</h2>
-        <p className="muted">{t('SourceInboxView.issuesSyncedFromTaskSourcesImportAsTasks')}</p>
+        {children}
       </div>
       <button type="button" className="tool-button" aria-label={t('BackdropPicker.close')} data-tooltip={t('BackdropPicker.close')} onClick={() => setInboxOpen(false)}>
         <CloseIcon />
@@ -340,13 +376,14 @@ export function SourceInboxView() {
 
   return (
     <section className="worktrees-page inbox-page" aria-label={t('InboxEntry.inbox_1125')}>
-      <InboxHeader />
-      {automation && (
-        <div className="segmented inbox-view-switch" role="radiogroup" aria-label={t('SourceAutomation.view')}>
-          <button type="button" role="radio" aria-checked={shown === 'issues'} onClick={() => setView('issues')}>{t('SourceAutomation.issues')}</button>
-          <button type="button" role="radio" aria-checked={shown === 'automation'} onClick={() => setView('automation')}>{t('SourceAutomation.title')}</button>
-        </div>
-      )}
+      <InboxHeader>
+        {automation && (
+          <div className="segmented inbox-view-switch" role="radiogroup" aria-label={t('SourceAutomation.view')}>
+            <button type="button" role="radio" aria-checked={shown === 'issues'} onClick={() => setView('issues')}>{t('SourceAutomation.issues')}</button>
+            <button type="button" role="radio" aria-checked={shown === 'automation'} onClick={() => setView('automation')}>{t('SourceAutomation.title')}</button>
+          </div>
+        )}
+      </InboxHeader>
       {shown === 'automation' && automated.map(({ host, value }) => <HostScope key={host} host={host}><SourceAutomationView inboxes={value} /></HostScope>)}
       {shown === 'issues' && imported && (
         <p className="restore-bar" role="status">{tr('SourceInboxView.importedAsTaskChooseItsProjectsNext', { title: imported.title, link: (children) => <button type="button" className="link-button" onClick={() => selectTask(imported.id)}>{children}</button> })}</p>

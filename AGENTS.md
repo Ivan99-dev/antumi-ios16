@@ -19,6 +19,7 @@ Task-first multi-agent manager. See docs/ARCHITECTURE.md for the architecture di
 
 - `packages/protocol` is the single source of truth. Define a new RPC method or notification there as a zod schema, then implement it in `core/src/rpc-handlers.ts`.
 - Clients and core can be on different versions. Adding an optional field is safe. A breaking change bumps `PROTOCOL_VERSION`, or `DAEMON_PROTOCOL_VERSION` for the daemon wire.
+- `PLUGIN_INTERFACE_VERSION` (`plugin-engines.ts`) is what a plugin's `engines.antumi` is matched against, never the app's version. The commit that adds anything plugins can use raises its second number, unless it was already raised since the last release; a change that breaks plugins makes it 1.0.0.
 - Index `rpcSchemas` / `daemonSchemas` with a generic method name. Indexing the raw `rpcMethods` widens to a union of every schema.
 - Status rules live in `checkMove` / `checkStart` / `manualMoves`. The UI calls them; it never re-encodes the rules.
 - What an agent is and can do lives in its descriptor (`protocol/src/agents`) and adapter (`core/src/agents`); code elsewhere asks those, never `agent === '<id>'`. See docs/ARCHITECTURE.md, 新增 Agent.
@@ -62,7 +63,7 @@ Bumping the version, packaging a dmg/exe and publishing follow [docs/RELEASING.m
 
 ## Changelog
 
-A change a user can notice gets a line in `CHANGELOG.md` under `## 未发布`, in the commit that makes it: `### 新功能`, `### 改进` or `### 修复` (`### 破坏性改动` for what bumps the minor version); `### 新插件`, last, names the third-party plugins newly in the market. That section becomes the GitHub release notes, read by users rather than developers.
+A change a user can notice gets a line in `CHANGELOG.md` under `## 未发布`, in the commit that makes it: `### 新功能`, `### 改进` or `### 修复` (`### 破坏性改动` for what breaks something the user has, saying who it affects and what to do: the version is a date and does not tell); `### 新插件`, last, names the third-party plugins newly in the market. That section becomes the GitHub release notes, read by users rather than developers.
 
 - One sentence, two at most: about 60 characters for a fix or an improvement, 100 for a new feature.
 - What the user now sees or can do, and where. Not why, how it is built, or its edge cases: those go in `docs/`.

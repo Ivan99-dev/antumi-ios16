@@ -7,6 +7,7 @@ import { useOutOfReach } from '../host-links'
 import { useHostMarks, type RowMark } from '../host-marks'
 import { HostScope, useHosts } from '../host-scope'
 import { listsOf, mergedRoutines, useLaterHosts, type OnHost } from '../later-list'
+import { askConfirm } from '../confirm-dialog'
 import { reasonText } from '../labels'
 import { deleteRoutine, fetchRoutineRuns, isUnread, markRoutineAllSeen, nextRunText, pausedText, routineRunnerLabel, runOutcomeText, runRoutineNow, scheduleText, updateRoutine } from '../routines'
 import { scheduleTime, UNATTENDED_LABEL } from '../schedules'
@@ -71,6 +72,11 @@ function History({ routine, now }: { routine: Routine; now: number }) {
               <span className="routine-run-when">{scheduleTime(run.dueAt ?? run.createdAt, now)}</span>
               {run.conversationId && conversations[run.conversationId] ? (
                 <button type="button" className="schedule-title routine-run-open" onClick={() => selectConversation(run.conversationId)}>{runOutcomeText(run, now)}</button>
+              ) : run.precheck ? (
+                <details className="routine-run-precheck">
+                  <summary>{runOutcomeText(run, now)}</summary>
+                  <pre>{run.precheck.output || t('RoutinesSection.precheckSaidNothing')}</pre>
+                </details>
               ) : (
                 <span className="routine-run-text">{runOutcomeText(run, now)}</span>
               )}
@@ -103,7 +109,6 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
   const profiles = useCore((s) => s.agentProfiles)
   const conversation = useCore((s) => routine.conversationId ? s.conversations[routine.conversationId] : undefined)
   const [open, setOpen] = useState(false)
-  const [deleting, setDeleting] = useState(false)
   const [action, setAction] = useState<'run' | 'toggle' | null>(null)
   const acting = useRef(false)
   const [menu, setMenu] = useState<{ at: MenuPoint; trigger: HTMLElement } | null>(null)
@@ -117,6 +122,10 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
     acting.current = true
     setAction(kind)
     try { await operation() } finally { acting.current = false; setAction(null) }
+  }
+  const remove = async () => {
+    const confirmed = await askConfirm({ title: t('RoutinesSection.deleteRoutine', { title: routine.title }), message: t('RoutinesSection.conversationsCreatedByThisRoutineReturnToThe'), confirm: t('ChatCommandSettings.delete'), danger: true })
+    if (confirmed) await deleteRoutine(host, routine.id)
   }
   return (
     <li className="routine-row" data-paused={status === 'paused' || undefined} data-open={open || undefined} data-interrupted={away || undefined}>
@@ -139,46 +148,36 @@ function Row({ routine, mark, now, onEdit, onCopy }: { routine: Routine; mark: R
             : failure && <span className="routine-failure">{t('RoutinesSection.lastFailure', { reason: reasonText(failure, failure) })}</span>}
         </span>
         <span className="schedule-actions routine-actions">
-          {deleting ? (
-            <>
-              <span className="muted routine-confirm">{t('RoutinesSection.conversationsCreatedByThisRoutineReturnToThe')}</span>
-              <button type="button" className="link-button routine-delete" disabled={away} onClick={() => void deleteRoutine(host, routine.id)}>{t('McpSettingsSection.confirmDeletion')}</button>
-              <button type="button" className="link-button" onClick={() => setDeleting(false)}>{t('ChatCommandSettings.cancel')}</button>
-            </>
-          ) : (
-            <>
-              {conversation && <button type="button" className="button ghost" onClick={() => selectConversation(conversation.id)}>{t('RoutinesSection.openConversation')}</button>}
-              {routine.unread > 0 && <button type="button" className="link-button" disabled={away} onClick={() => markRoutineAllSeen(host, routine.id)}>{t('RoutinesSection.markAllAsRead')}</button>}
-              {!manual && <label className="switch routine-enabled">
-                <input type="checkbox" role="switch" aria-label={t('RoutinesSection.automaticFor', { title: routine.title })} checked={routine.enabled} disabled={away || action !== null} onChange={(event) => { const enabled = event.currentTarget.checked; void act('toggle', () => updateRoutine(host, routine.id, { enabled })) }} />
-                <span className="switch-track" aria-hidden="true" />
-                <span>{t('RoutinesSection.automaticRuns')}</span>
-              </label>}
-              <button type="button" className="button ghost routine-run-now" aria-label={t('RoutinesSection.runOnceFor', { title: routine.title })} data-tooltip={t('RoutinesSection.runImmediatelyIgnoringTimeAndQuota')} disabled={away || action !== null} onClick={() => void act('run', () => runRoutineNow(host, routine.id))}>{action === 'run' ? <Spinner /> : <PlayIcon />}{action === 'run' ? t('MobileSettings.starting') : t('RoutinesSection.runOnce')}</button>
-              <button type="button" className="tool-button" aria-label={t('chatTools.edit')} data-tooltip={t('chatTools.edit')} disabled={away} onClick={onEdit}><PencilIcon /></button>
-              <button
-                type="button"
-                className="tool-button"
-                aria-label={t('FileEditor.moreActions')}
-                data-tooltip={t('FileEditor.moreActions')}
-                aria-haspopup="menu"
-                aria-expanded={menu !== null}
-                disabled={away}
-                onClick={(event) => {
-                  const trigger = event.currentTarget
-                  const box = trigger.getBoundingClientRect()
-                  setMenu(menu ? null : { at: { x: box.right, y: box.bottom + 4 }, trigger })
-                }}
-              >
-                <MoreIcon />
-              </button>
-            </>
-          )}
+          {conversation && <button type="button" className="button ghost" onClick={() => selectConversation(conversation.id)}>{t('RoutinesSection.openConversation')}</button>}
+          {routine.unread > 0 && <button type="button" className="link-button" disabled={away} onClick={() => markRoutineAllSeen(host, routine.id)}>{t('RoutinesSection.markAllAsRead')}</button>}
+          {!manual && <label className="switch routine-enabled">
+            <input type="checkbox" role="switch" aria-label={t('RoutinesSection.automaticFor', { title: routine.title })} checked={routine.enabled} disabled={away || action !== null} onChange={(event) => { const enabled = event.currentTarget.checked; void act('toggle', () => updateRoutine(host, routine.id, { enabled })) }} />
+            <span className="switch-track" aria-hidden="true" />
+            <span>{t('RoutinesSection.automaticRuns')}</span>
+          </label>}
+          <button type="button" className="button ghost routine-run-now" aria-label={t('RoutinesSection.runOnceFor', { title: routine.title })} data-tooltip={t('RoutinesSection.runImmediatelyIgnoringTimeAndQuota')} disabled={away || action !== null} onClick={() => void act('run', () => runRoutineNow(host, routine.id))}>{action === 'run' ? <Spinner /> : <PlayIcon />}{action === 'run' ? t('MobileSettings.starting') : t('RoutinesSection.runOnce')}</button>
+          <button type="button" className="tool-button" aria-label={t('chatTools.edit')} data-tooltip={t('chatTools.edit')} disabled={away} onClick={onEdit}><PencilIcon /></button>
+          <button
+            type="button"
+            className="tool-button"
+            aria-label={t('FileEditor.moreActions')}
+            data-tooltip={t('FileEditor.moreActions')}
+            aria-haspopup="menu"
+            aria-expanded={menu !== null}
+            disabled={away}
+            onClick={(event) => {
+              const trigger = event.currentTarget
+              const box = trigger.getBoundingClientRect()
+              setMenu(menu ? null : { at: { x: box.right, y: box.bottom + 4 }, trigger })
+            }}
+          >
+            <MoreIcon />
+          </button>
         </span>
       </div>
       {menu && !away && (
         <ContextMenu at={menu.at} align="end" trigger={menu.trigger} label={t('FileEditor.moreActions')} onClose={() => setMenu(null)}>
-          <RoutineMenu onCopy={() => { setMenu(null); onCopy() }} onDelete={() => { setMenu(null); setDeleting(true) }} />
+          <RoutineMenu onCopy={() => { setMenu(null); onCopy() }} onDelete={() => { setMenu(null); void remove() }} />
         </ContextMenu>
       )}
       {open && <History routine={routine} now={now} />}

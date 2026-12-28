@@ -6,7 +6,7 @@ import { providerOptions } from './ProviderPicker'
 import { ModelRoutePicker } from './ModelRoutePicker'
 import { servingProviders } from '../model-provider-choice'
 import { useProviderCatalog } from '../agent-models'
-import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
+import { AGENT_KINDS, ANTUMI_TOOL_COUNTS, ANTUMI_TOOL_GROUPS, agentDescriptor, browserHostOf, antumiToolsOn, isManagementToolGroup, MANAGEMENT_TOOL_GROUPS, DEFAULT_AGENT_CONCURRENCY, HISTORY_TOOLS, LANGUAGE_NAMES, PROTOCOL_VERSION, quickModel, TODO_TOOLS, TRANSLATE_LANGUAGES, UNATTENDED_MODES, type AgentKind, type AntumiToolGroup, type SourceDescriptor, type UnattendedMode } from '@antumi/protocol'
 import packageJson from '../../../../package.json'
 import { keepsAwake, setAwakeMode, setChatSettings, useAwakeSupported, useCore, useBrowserSupported, useChatCommandsSupported, useCodingRulesSupported, useConfigTransferSupported, useConversationArchiveSupported, useKnowledgeBaseSupported, useMcpServersSupported, useModelProvidersSupported, useSessionImportSupported, useWorkbenchImportSupported, useAccountsSupported, useAgentProxySupported, useProjectConfigEditSupported, useProjectWorktreeRootsSupported, useSkillsSupported, useTranslateSupported, useWireLogSupported, useHostKey, usePerform } from '../core-store'
 import { setSettingsOpen, useWindow } from '../window-store'
@@ -91,6 +91,8 @@ import { useDevicesSupported } from '../devices'
 import { DeviceSettings } from './DeviceSettings'
 import { BrowserNotificationsRow, useWebAccessSupported, WebAccessSettings } from './WebAccessSettings'
 import { canUseVoiceBridge } from '../voice/voice-bridge'
+import { canReadAloud } from '../read-aloud/read-aloud-bridge'
+import { ReadAloudSettings } from './ReadAloudSettings'
 import { StorageSettings, useAttachmentSweepSupported } from './StorageSettings'
 import { BackendLocationSettings } from './BackendLocationSettings'
 import { useBackendLocation, useBackendLocationShown } from '../backend-location-state'
@@ -101,7 +103,7 @@ import { ThisComputerMark } from './HostMark'
 import { ConfigurationHostMark, ConfigurationHostPicker } from './HostPicker'
 import { ChosenComputersRows, HostAway, useEditorOpen, useHostAway } from './HostAway'
 import { OnThisComputer, ThisComputersRows } from './ThisComputersRows'
-import { SupportSettings } from './SupportSettings'
+import { SupportHeader, SupportSettings } from './SupportSettings'
 import { ProjectConfigDialog, projectConfigSummary } from './ProjectConfigDialog'
 import { useOccludesBrowser } from '../browser-occlusion'
 import { UpdateSettings } from './UpdateNotice'
@@ -196,8 +198,8 @@ function GeneralSettings() {
           options={languageOptions(OFFERED_LANGUAGES)} />} />
       {canManageLoginItem() && <StartupSettings />}
       {closeBehavior && <WindowTraySettings />}
-      <SettingsRow label={t('SettingsPage.pauseBackgroundAnimations')} description={t('SettingsPage.pauseBackgroundAnimationsDescription')}
-        control={(labelId) => <Toggle labelId={labelId} checked={pauseBackgroundAnimations} onChange={(next) => setPreference('pauseBackgroundAnimations', next)} />} />
+      <SettingsRow label={t('SettingsPage.playBackgroundAnimations')} description={t('SettingsPage.playBackgroundAnimationsDescription')}
+        control={(labelId) => <Toggle labelId={labelId} checked={!pauseBackgroundAnimations} onChange={(next) => setPreference('pauseBackgroundAnimations', !next)} />} />
     </SettingsGroup></ThisComputersRows>
   )
 }
@@ -210,7 +212,7 @@ function GeneralAndStorageSettings() {
 
 // The model one agent does small jobs with: its cheapest by default, which the first option names, or
 // one the user picked from its catalog.
-function QuickModelPicker({ agent }: { agent: AgentKind }) {
+export function QuickModelPicker({ agent }: { agent: AgentKind }) {
   const at = useHostPlace()
   const host = useHostKey()
   const perform = usePerform()
@@ -220,9 +222,11 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
   const catalog = useProviderCatalog(agent, providerId)
   const ownModel = useHostPreferences((s) => s.quickModels[agent])
   const picked = provider?.smallModel ?? ownModel ?? ''
-  const cheapest = quickModel(agentDescriptor(agent).quickModels, catalog)
+  const descriptor = agentDescriptor(agent)
+  const cheapest = quickModel(descriptor.quickModels, catalog)
+  const needsPick = Boolean(!providerId && descriptor.quickNeedsModel && catalog !== undefined && !cheapest)
   const cheapestLabel = catalog?.models.find((model) => model.id === cheapest)?.label ?? (catalog === undefined ? '…' : t('ChatPicker.defaultModel'))
-  const automatic = t('SettingsPage.automatic', { cheapestLabel: cheapestLabel })
+  const automatic = needsPick ? t('SettingsPage.pickQuickModel') : t('SettingsPage.automatic', { cheapestLabel: cheapestLabel })
   // Small jobs take no effort or speed, so models list bare and the menu has no rows below them.
   const listed = (catalog?.models ?? []).map((model) => ({ value: model.id, label: model.label, description: model.description || undefined, efforts: [] }))
   const models = [
@@ -230,10 +234,16 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
     // A pick the catalog no longer lists stays shown, saying what translates in its place, so it can
     // be changed; core falls back on the cheapest the same way.
     ...(picked && !catalog?.models.some((model) => model.id === picked)
-      ? [{ value: picked, label: catalog ? t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }) : picked, efforts: [] }]
+      ? [{
+        value: picked,
+        label: catalog
+          ? (needsPick ? t('SettingsPage.unavailablePickQuickModel', { picked }) : t('SettingsPage.unavailableUsingAutomatic', { picked: picked, cheapestLabel: cheapestLabel }))
+          : picked,
+        efforts: []
+      }]
       : [])
   ]
-  const hasProviders = agentDescriptor(agent).capabilities.modelProviders.length > 0
+  const hasProviders = descriptor.capabilities.modelProviders.length > 0
   const pick = (value: string) => {
     if (provider) {
       void perform((rpc) => rpc.call('modelProviders.save', { ...provider, apiKey: null, smallModel: value }))
@@ -245,6 +255,11 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
       void setChatSettings(host, { titleModels: useHostPreferences.of(host).getState().quickModels })
     }
   }
+  const defaultChoice = provider
+    ? null
+    : needsPick
+      ? (picked ? { label: t('AgentPermissions.modeUnset') } : null)
+      : { label: automatic, description: t('SettingsPage.cheapestSmallModel') }
   // The provider only picks whose small model shows here, so it is not remembered as a chat's is;
   // Automatic is the agent's own, as a provider always names its small model.
   return (
@@ -260,8 +275,8 @@ function QuickModelPicker({ agent }: { agent: AgentKind }) {
         models={providerId && !provider ? [] : models}
         model={picked || null}
         effort={null}
-        defaultChoice={provider ? null : { label: automatic, description: t('SettingsPage.cheapestSmallModel') }}
-        onDefault={provider ? undefined : () => pick('')}
+        defaultChoice={defaultChoice}
+        onDefault={defaultChoice ? () => pick('') : undefined}
         onModel={pick}
         onEffort={() => {}}
         tone={providerId && !provider ? 'warning' : undefined}
@@ -335,17 +350,28 @@ function BrowserRows() {
   )
 }
 
+// Whether what was typed names a site: a word alone parses as a host too.
+const siteNamed = (text: string) => !/\s/.test(text.trim()) && Boolean(browserHostOf(text)?.includes('.'))
+
 // The sites agents open in every conversation without asking, each to be taken back here.
 function AlwaysAllowedSites() {
   const perform = usePerform()
   const rpc = useCore((s) => s.rpc)
   const supported = rpc?.features.includes('browser-sites') ?? false
+  const addable = rpc?.features.includes('browser-sites-add') ?? false
   const [sites, setSites] = useState<BrowserSite[] | null>(null)
+  const [draft, setDraft] = useState('')
   useEffect(() => {
     if (!supported) return
     void perform((rpc) => rpc.call('browser.sites', {})).then((list) => list && setSites(list))
   }, [rpc, supported, perform])
   if (!supported) return null
+  const add = async () => {
+    const list = await perform((rpc) => rpc.call('browser.allowSite', { host: browserHostOf(draft) ?? '' }))
+    if (!list) return
+    setSites(list)
+    setDraft('')
+  }
   const forget = async (host: string) => {
     if (await perform((rpc) => rpc.call('browser.forgetSite', { host }))) setSites((current) => current?.filter((site) => site.host !== host) ?? null)
   }
@@ -354,7 +380,14 @@ function AlwaysAllowedSites() {
       <SettingsRow
         label={t('SettingsPage.alwaysAllowedSites')}
         description={t('SettingsPage.alwaysAllowedSitesDescription')}
-        control={() => sites?.length === 0 ? <span className="muted">{t('SettingsPage.noAlwaysAllowedSites')}</span> : null}
+        control={(labelId) => addable
+          ? (
+            <form className="browser-site-add" onSubmit={(event) => { event.preventDefault(); void add() }}>
+              <input className="input" aria-labelledby={labelId} value={draft} placeholder="example.com" spellCheck={false} onChange={(event) => setDraft(event.target.value)} />
+              <button type="submit" className="button small" disabled={!siteNamed(draft)}>{t('SettingsPage.addSite')}</button>
+            </form>
+          )
+          : sites?.length === 0 ? <span className="muted">{t('SettingsPage.noAlwaysAllowedSites')}</span> : null}
       />
       {sites?.map((site) => (
         <SettingsRow
@@ -507,6 +540,10 @@ const TOOL_GROUP_TEXT: Record<AntumiToolGroup, ToolGroupText> = {
   terminal: () => ({ label: t('AntumiToolSettings.terminal'), description: t('AntumiToolSettings.terminalDescription') }),
   pullRequests: () => ({ label: t('AntumiToolSettings.pullRequests'), description: t('AntumiToolSettings.pullRequestsDescription') }),
   browser: () => ({ label: t('AntumiToolSettings.browser'), description: t('AntumiToolSettings.browserDescription') }),
+  squadCalls: () => ({ label: t('AntumiToolSettings.squadCalls'), description: t('AntumiToolSettings.squadCallsDescription') }),
+  taskCalls: () => ({ label: t('AntumiToolSettings.taskCalls'), description: t('AntumiToolSettings.taskCallsDescription') }),
+  wakes: () => ({ label: t('AntumiToolSettings.wakes'), description: t('AntumiToolSettings.wakesDescription') }),
+  conversationLink: () => ({ label: t('AntumiToolSettings.conversationLink'), description: t('AntumiToolSettings.conversationLinkDescription') }),
   devices: () => ({ label: t('AntumiToolSettings.devices'), description: t('AntumiToolSettings.devicesDescription') }),
   profiles: () => ({ label: t('AntumiToolSettings.profiles'), description: t('AntumiToolSettings.profilesDescription') }),
   squads: () => ({ label: t('AntumiToolSettings.squads'), description: t('AntumiToolSettings.squadsDescription') }),
@@ -574,7 +611,8 @@ function AntumiToolSettings() {
           )}
         />
       )}
-      {groups !== undefined && ANTUMI_TOOL_GROUPS.filter((group) => !isManagementToolGroup(group) && (group !== 'devices' || emulators)).map((group) => (
+      {/* A group an older core does not name is one it serves whatever is set. */}
+      {groups !== undefined && ANTUMI_TOOL_GROUPS.filter((group) => groups[group] !== undefined && !isManagementToolGroup(group) && (group !== 'devices' || emulators)).map((group) => (
         <ToolGroupRow key={group} group={group} on={on[group]} />
       ))}
       {groups !== undefined && (
@@ -1066,8 +1104,9 @@ const SECTIONS: readonly Section[] = localized(() => ([
     group: t('ChatFontPicker.other'),
     title: t('SupportSettings.title'),
     description: t('SupportSettings.description'),
-    keywords: [t('ProjectStar.title'), t('SupportSettings.share'), t('SupportSettings.copyShare'), t('SettingsPage.projectWebsite'), t('SupportSettings.feedback'), t('SupportSettings.community'), 'star', 'GitHub', 'share', 'feedback', 'support', 'community', 'issues'],
+    keywords: [t('SupportSettings.wechat'), t('SupportSettings.sponsor'), t('SupportSettings.openSponsor'), t('ContactAuthor.title'), t('ProjectStar.title'), t('SupportSettings.share'), t('SupportSettings.copyShare'), t('SettingsPage.projectWebsite'), t('SupportSettings.feedback'), t('SupportSettings.community'), 'star', 'GitHub', 'share', 'feedback', 'support', 'community', 'issues'],
     Icon: MegaphoneIcon,
+    grouped: true,
     Body: SupportSettings
   },
   {
@@ -1092,7 +1131,7 @@ function generalSection(loginItem: boolean, closeBehavior: boolean, storage: boo
     description: t('SettingsPage.generalDescription'),
     own: [
       'language', 'locale', ...OFFERED_LANGUAGES.map(nativeLanguageName), '语言', t('language.interfaceLanguage'),
-      'performance', 'battery', '性能', '省电', t('SettingsPage.pauseBackgroundAnimations'), t('SettingsPage.pauseBackgroundAnimationsDescription'),
+      'performance', 'battery', '性能', '省电', t('SettingsPage.playBackgroundAnimations'), t('SettingsPage.playBackgroundAnimationsDescription'),
       ...(loginItem ? [
         'startup', 'launch', 'login', 'boot', 'autostart', 'auto start', '启动', '开机', '登录', '自动启动',
         t('Startup.title'), t('Startup.openAtLoginLabel')
@@ -1206,14 +1245,24 @@ const VOICE_SECTION: Section = localized(() => ({
   id: 'voice',
   place: 'computer',
   group: t('SettingsPage.workspace'),
-  title: t('Voice.title'),
-  description: t('Voice.description'),
+  title: t('ReadAloud.voicePage'),
+  description: t('ReadAloud.voicePageDescription'),
   keywords: [
     t('Voice.title'), 'voice', 'stt', 'speech', 'microphone', 'mic', 'vad', 'sensevoice', 'sherpa', 'whisper',
     'siliconflow', 'groq', '语音', '麦克风', '断句', '标点', '热词', '语音转文字', '离线模型'
   ],
   Icon: MicIcon,
   Body: VoiceSettings,
+  grouped: true
+}))
+
+const READ_ALOUD_PANEL: SettingsPanel = localized(() => ({
+  id: 'read-aloud',
+  place: 'computer',
+  title: t('ReadAloud.title'),
+  description: t('ReadAloud.description'),
+  keywords: [t('ReadAloud.title'), 'read aloud', 'tts', 'speech', 'kokoro', 'cosyvoice', 'qwen-tts', 'siliconflow', '朗读', '语音合成', '读出来', '百炼'],
+  Body: ReadAloudSettings,
   grouped: true
 }))
 
@@ -1538,7 +1587,7 @@ export function SettingsPage() {
             ...runSection,
             ...(backendLocation ? [BACKEND_LOCATION_SECTION] : []),
             { ...CONVERSATION_SECTION, tabs: conversationTabs, action: sessionImport ? SESSION_IMPORT_PANEL : undefined },
-            ...(voice ? [VOICE_SECTION] : [])
+            ...(voice ? [canReadAloud() ? { ...VOICE_SECTION, tabs: [{ ...VOICE_SECTION, title: t('Voice.title'), description: t('Voice.description') }, READ_ALOUD_PANEL] } : VOICE_SECTION] : [])
           ]
         }
         return [section]
@@ -1670,6 +1719,7 @@ export function SettingsPage() {
                   )}
                 </div>
                 <p>{danmakuSelected ? t('Danmaku.description') : active?.id === 'backend-location' ? placesDescription(places) : descriptionAt(panel, at) ?? descriptionAt(active, at)}</p>
+                {active.id === 'support' && <SupportHeader />}
               </header>
               {!actionOpen && active.tabs && active.tabs.length > 1 && selectedId && (
                 <div className="settings-panel-tabs">

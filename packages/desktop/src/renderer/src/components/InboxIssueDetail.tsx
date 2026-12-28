@@ -1,3 +1,5 @@
+import { InboxPriority } from './InboxPriority'
+import { InboxPeople } from './InboxPeople'
 import { SupportActions } from './ContactAuthor'
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { RpcError, type SourceComment, type SourceIssue, type SourceIssuePreview } from '@antumi/protocol'
@@ -159,7 +161,8 @@ export function InboxIssueDetail({ provider, instance, name, issue, modal, panel
     </header>
     <div className="inbox-issue-intro">
       <h2 id={titleId}>{shown.title}</h2>
-      <div className="inbox-issue-facts"><span className="inbox-status" data-category={shown.statusCategory}>{shown.status}</span>{shown.type && <span>{shown.type}</span>}{shown.priority && <span>{t('InboxIssueDetail.priority', { priority: shown.priority })}</span>}{shown.updatedAt !== null && <time>{t('SourceInboxView.updated', { value1: dayAndTime(shown.updatedAt) })}</time>}</div>
+      <div className="inbox-issue-facts"><span className="inbox-status" data-category={shown.statusCategory}>{shown.status}</span>{shown.type && <span>{shown.type}</span>}{shown.priority && <InboxPriority priority={shown.priority} detail />}{shown.updatedAt !== null && <time>{t('SourceInboxView.updated', { value1: dayAndTime(shown.updatedAt) })}</time>}</div>
+      <InboxPeople issue={shown} fallback={issue} />
     </div>
     <div className="inbox-issue-tabs" role="tablist" aria-label={t('InboxIssueDetail.content')}>
       <button type="button" role="tab" id={`${ids}-description`} aria-selected={tab === 'description'} aria-controls={`${ids}-body`} onClick={() => setTab('description')}>{t('InboxIssueDetail.description')}</button>

@@ -107,9 +107,10 @@ export type AgentDescriptor = {
     // too late is refused or runs at once, where whoever waits on the turn can see it. Unset: it
     // takes none into a turn, or may run one later with nothing said, after the work was handed back.
     managedSteer?: boolean
-    // Starts a turn of its own when work it left running in the background ends (Claude Code does,
-    // unless the user stopped that work): a conversation another one manages waits for that turn
-    // before its result is read. Unset: nothing comes after its turn, so its end is the work's.
+    // A turn of its own follows when work it left running in the background ends (Claude Code starts
+    // one, Antumi starts it for Codex), unless the user stopped that work: a conversation another one
+    // manages waits for that turn before its result is read. Unset: nothing comes after its turn, so
+    // its end is the work's.
     backgroundWake?: true
     // Streaming metrics a turn can report for its model requests. Unset: the protocol exposes none.
     turnMetrics?: { ttfb?: boolean; tps?: boolean }
@@ -176,11 +177,15 @@ export type AgentDescriptor = {
   // Where a usage reset can be used.
   usageWhere: string
   quotaAutomation?: { model: string; resetCredits: boolean }
-  // Its product on limitreset.net, which gathers the resets its service announces for everyone.
+  // The product core asks the community reset trackers about (reset-announcements.ts): limitreset.net's
+  // name for it, or one only a site of its own follows.
   resetTracker?: string
   // The models it is cheapest on, for a small one-off job such as translating a reply: preferred
   // first, each matched against its catalog in the catalog's order (newest first). See quickModel.
   quickModels?: readonly RegExp[]
+  // One-off quick jobs never fall back to the agent's default model when none of quickModels is in
+  // its catalog (they run over its chat driver, where the default may be its dearest).
+  quickNeedsModel?: true
   // The files it keeps its memory across conversations in. Saving to them after its answer is
   // bookkeeping, so a finished turn folds that away rather than its answer.
   memoryFiles?: RegExp

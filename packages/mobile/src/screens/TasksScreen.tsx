@@ -1,7 +1,7 @@
 import { memo, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { ListTodo, Plus } from 'lucide-react-native'
-import type { Conversation, Task } from '@antumi/protocol'
+import { openRequestOf, type Conversation, type Task } from '@antumi/protocol'
 import { conversationStatus } from '../conversation-rows'
 import { MoreRow, ROW_STATUS_INSET, SmallButton, STATE_WORDS } from '../components/conversation-row'
 import { ProjectFilter } from '../components/project-filter'
@@ -17,7 +17,7 @@ import { useProjectFilter } from '../project-filter'
 import { finishTask, refresh, useSession } from '../session'
 import { taskActions, taskByline, taskProject, taskProjects, taskSections } from '../task-board'
 import { space, type, useTheme } from '../theme'
-import { requestText, tasksToReview } from '../waiting-items'
+import { requestText } from '../waiting-items'
 
 // Pending tasks shown before the rest fold behind a row, and finished ones per tap on theirs.
 const PENDING = 5
@@ -37,7 +37,7 @@ export function TasksScreen() {
   const projects = useMemo(() => taskProjects(list, locale), [list])
   const { project, setProject } = useProjectFilter('tasks', projects)
   const sections = useMemo(() => taskSections(list, project), [list, project])
-  const review = tasksToReview(tasks)
+  const review = sections.review.length
   const pending = pendingOpen ? sections.pending : sections.pending.slice(0, PENDING)
   const closedOnly = sections.finished.every((task) => task.status === 'done')
   const fold = sections.finished.length > 0 ? [
@@ -117,7 +117,7 @@ function ReviewCard({ task }: { task: Task }) {
 // What a running task's chat is at: waiting on the user or its current step, else who and where.
 function runningLine(chat: Conversation | undefined, byline: string): { text: string; tone: 'waiting' | 'running' | 'muted' } {
   if (chat && conversationStatus(chat) === 'waiting') {
-    return { text: `${t(STATE_WORDS[chat.chat?.request?.kind === 'question' ? 'question' : 'approval'])} · ${requestText(chat)}`, tone: 'waiting' }
+    return { text: `${t(STATE_WORDS[openRequestOf(chat)?.kind === 'question' ? 'question' : 'approval'])} · ${requestText(chat)}`, tone: 'waiting' }
   }
   const doing = chat && conversationStatus(chat) === 'running' ? chat.chat?.doing?.title : undefined
   return doing ? { text: doing, tone: 'running' } : { text: byline, tone: 'muted' }

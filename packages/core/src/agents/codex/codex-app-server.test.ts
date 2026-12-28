@@ -5,6 +5,7 @@ import { z } from 'zod'
 import type { ChatItem } from '@antumi/protocol'
 import type { ChatRecord, ChatStageOptions } from '../../chat-driver'
 import { parseChatRecord } from '../../chat-log'
+import { PLAN_RUN, PLAN_SAVED } from '../../plan-replies'
 import { CodexAppServer, commandDescription, unwrapShell } from './codex-app-server'
 
 const OPTIONS: ChatStageOptions = { cwd: '/work/repo', extraDirs: [], resume: null }
@@ -31,6 +32,44 @@ const ofKind = <K extends ChatItem['kind']>(items: ChatItem[], kind: K) =>
 const shown = (items: ChatItem[]) => items.map(({ revision: _revision, at: _at, ...item }) => item)
 
 describe('CodexAppServer', () => {
+  it('keeps only the displayed preview of file transfers and command output, also when replaying an old log', () => {
+    const data = 'A'.repeat(1024 * 1024)
+    const call = { type: 'mcpToolCall', id: 'upload', server: 'storage', tool: 'write', arguments: { data, name: 'part' } }
+    const command = { type: 'commandExecution', id: 'read', command: 'read part', status: 'completed', aggregatedOutput: data, exitCode: 0 }
+    const frames = [
+      { method: 'item/started', params: { item: call } },
+      { method: 'item/completed', params: { item: { ...call, status: 'completed', result: { content: [{ text: 'saved' }] } } } },
+      { method: 'item/completed', params: { item: command } }
+    ]
+    const driver = replay([])
+    const saved = frames.map((frame, at) => {
+      driver.apply({ dir: 'in', at, frame })
+      const logged = driver.logged(frame)
+      expect(JSON.stringify(logged).length).toBeLessThan(25_000)
+      return { dir: 'in' as const, at, frame: JSON.parse(JSON.stringify(logged)) }
+    })
+    expect(call.arguments.data).toBe(data)
+    expect(command.aggregatedOutput).toBe(data)
+    const tools = ofKind(driver.items.list(), 'tool')
+    expect(tools[0]?.title.length).toBeLessThanOrEqual(200)
+    expect(tools[0]?.input).toContain('已截断')
+    expect(tools[0]?.input?.length).toBeLessThanOrEqual(4000)
+    expect(tools[0]?.output).toBe('saved')
+    expect(tools[1]?.output).toContain('1048576')
+    expect(tools[1]?.output?.length).toBeLessThanOrEqual(20_000)
+    expect(replay(saved).items.list()).toEqual(driver.items.list())
+    const request = { id: 12, method: 'item/commandExecution/requestApproval', params: { command: data } }
+    expect(driver.logged(request)).toEqual(request)
+  })
+
+  it('keeps all preview paths when compacting a tool notification', () => {
+    const files = Array.from({ length: 20 }, (_, i) => ({ path: `/work/${'screenshots/'.repeat(20)}${i}.png` }))
+    const item = { type: 'mcpToolCall', id: 'files', server: 'antumi', tool: 'show_preview', arguments: { files } }
+    const frame = replay([]).logged({ method: 'item/completed', params: { item } })
+    const [tool] = ofKind(replay([{ dir: 'in', at: 1, frame }]).items.list(), 'tool')
+    expect(tool?.input).toEqual(JSON.stringify({ files }, null, 2))
+  })
+
   it.each([0, 1, 2, null])('keeps a completed command separate from exit %s when replaying its record', (exitCode) => {
     const driver = replay([{ dir: 'in', at: 1, frame: {
       method: 'item/completed', params: { item: {
@@ -539,7 +578,7 @@ describe('CodexAppServer commands', () => {
     driver.apply({ dir: 'in', at, frame: { method: 'turn/completed', params: { turn: { id: 'turn-1', status: 'completed', error: null } } } })
     expect(() => driver.respond('plan:p1', { decision: 'allowForSession' })).toThrow(expect.objectContaining({ reason: 'plan-only' }))
     const [kept] = driver.respond('plan:p1', { decision: 'deny', saved: true })
-    expect(kept).toMatchObject({ params: { input: [{ text: expect.stringContaining('计划已保存') }], sandboxPolicy: { type: 'readOnly', networkAccess: true }, collaborationMode: { mode: 'plan' } } })
+    expect(kept).toMatchObject({ params: { input: [{ text: PLAN_SAVED.en }], sandboxPolicy: { type: 'readOnly', networkAccess: true }, collaborationMode: { mode: 'plan' } } })
     driver.apply({ dir: 'out', at, frame: kept, ref: 'ref-2' })
     expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: 'denied' })
     expect(modeOf(driver)).toBe('plan')
@@ -744,6 +783,27 @@ describe('CodexAppServer commands', () => {
     expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: null })
   })
 
+  it('leaves a waiting plan waiting through an ordinary message in another mode', () => {
+    for (const mode of ['ask', 'acceptEdits', 'bypass'] as const) {
+      const { driver } = planned({ ...OPTIONS, allowBypass: true })
+      driver.apply({ dir: 'option', at: 1, option: 'permissionMode', value: mode })
+      const { wire } = driver.send('第二点再展开说一下')
+      driver.apply({ dir: 'out', at: 2, frame: wire, ref: 'ref-2' })
+      // The plan is still unanswered while the ordinary turn runs, and after it ends.
+      expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: null })
+      expect(driver.waitingPlans()).toEqual([])
+      expect(driver.activity()).toBe('running')
+      driver.apply({ dir: 'in', at: 3, frame: { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-2', status: 'completed', error: null } } } })
+      expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: null })
+      expect(driver.waitingPlans()).toEqual(['plan:p1'])
+      expect(driver.activity()).toBe('awaiting')
+      // The card still carries the plan out afterwards, in the mode picked.
+      const [execute] = driver.respond('plan:p1', { decision: 'allow', mode })
+      driver.apply({ dir: 'out', at: 4, frame: execute, ref: 'ref-3' })
+      expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: mode === 'ask' ? 'allowed' : 'allowedForSession', mode })
+    }
+  })
+
   it('plans in Codex plan mode, and carries the plan out in the mode picked', () => {
     const { driver, turn } = planned()
     expect(turn).toMatchObject({
@@ -760,7 +820,7 @@ describe('CodexAppServer commands', () => {
     const [execute] = driver.respond('plan:p1', { decision: 'allowForSession' })
     expect(execute).toMatchObject({
       method: 'turn/start',
-      params: { input: [{ text: '按这个计划开始执行。' }], approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' }, collaborationMode: { mode: 'default' } }
+      params: { input: [{ text: PLAN_RUN.en }], approvalPolicy: 'on-request', sandboxPolicy: { type: 'workspaceWrite' }, collaborationMode: { mode: 'default' } }
     })
     driver.apply({ dir: 'out', at, frame: execute, ref: 'ref-2' })
     expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: 'allowedForSession' })
@@ -830,7 +890,7 @@ describe('CodexAppServer commands', () => {
   it('sends a plan back with a note, takes a message as more planning, and lets it go on exit', () => {
     const { driver, plan } = planned()
     const [again] = driver.respond('plan:p1', { decision: 'deny', message: 'Add a usage section' })
-    expect(again).toMatchObject({ params: { input: [{ text: '继续规划：Add a usage section' }], collaborationMode: { mode: 'plan' } } })
+    expect(again).toMatchObject({ params: { input: [{ text: 'Keep planning: Add a usage section' }], collaborationMode: { mode: 'plan' } } })
     driver.apply({ dir: 'out', at, frame: again, ref: 'ref-2' })
     expect(driver.items.get('a:plan:p1')).toMatchObject({ resolution: 'denied' })
     expect(modeOf(driver)).toBe('plan')
@@ -1000,6 +1060,84 @@ describe('CodexAppServer commands', () => {
     expect(approval?.choices?.[1]?.grants).toEqual([{ kind: 'rules', values: ['slack.post_message'], scope: 'run', behavior: 'allow' }])
     expect(driver.respond('0', { decision: 'allowForSession', choice: 'allowForSession' })).toEqual([{ id: 0, result: { action: 'accept', content: null, _meta: { persist: 'session' } } }])
     expect(driver.respond('0', { decision: 'deny' })).toEqual([{ id: 0, result: { action: 'decline', content: null, _meta: null } }])
+  })
+
+  it('records MCP tool-call approval choices accurately on live reply and replay', () => {
+    const request = (persist: string[] = ['session', 'always']) => ({
+      id: 0,
+      method: 'mcpServer/elicitation/request',
+      params: {
+        threadId: 'thread-1', turnId: 'turn-1', serverName: 'slack', mode: 'form',
+        message: 'Allow the slack MCP server to run tool "post_message"?',
+        requestedSchema: { type: 'object', properties: {} },
+        _meta: { codex_approval_kind: 'mcp_tool_call', persist, tool_params_display: [] }
+      }
+    })
+    const cases: Array<{
+      label: string
+      persist?: string[]
+      reply: (driver: CodexAppServer) => unknown
+      resolution: string | null
+      chosen: string | null
+    }> = [
+      { label: 'allow once', reply: (d) => d.respond('0', { decision: 'allow', choice: 'allow' })[0], resolution: 'allowed', chosen: 'allow' },
+      { label: 'allow for session', reply: (d) => d.respond('0', { decision: 'allowForSession', choice: 'allowForSession' })[0], resolution: 'allowedForSession', chosen: 'allowForSession' },
+      { label: 'deny', reply: (d) => d.respond('0', { decision: 'deny', choice: 'deny' })[0], resolution: 'denied', chosen: 'deny' },
+      { label: 'reordered keys', reply: () => ({ id: 0, result: { _meta: null, content: null, action: 'accept' } }), resolution: 'allowed', chosen: 'allow' },
+      { label: 'cancel', reply: () => ({ id: 0, result: { action: 'cancel', content: null, _meta: null } }), resolution: 'cancelled', chosen: null },
+      { label: 'session persist without offered choice', persist: [], reply: () => ({ id: 0, result: { action: 'accept', content: null, _meta: { persist: 'session' } } }), resolution: 'allowedForSession', chosen: null },
+      { label: 'decline with session persist', reply: () => ({ id: 0, result: { action: 'decline', content: null, _meta: { persist: 'session' } } }), resolution: 'denied', chosen: null },
+      { label: 'unknown persist value', reply: () => ({ id: 0, result: { action: 'accept', content: null, _meta: { persist: 'always' } } }), resolution: null, chosen: null },
+      { label: 'wrong decision payload', reply: () => ({ id: 0, result: { decision: 'accept' } }), resolution: null, chosen: null },
+      { label: 'non-string persist', reply: () => ({ id: 0, result: { action: 'accept', content: null, _meta: { persist: 123 } } }), resolution: null, chosen: null }
+    ]
+    for (const entry of cases) {
+      const driver = new CodexAppServer('stage-1', OPTIONS)
+      handshake(driver)
+      const req = request(entry.persist)
+      driver.apply({ dir: 'in', at, frame: req })
+      const out = entry.reply(driver)
+      driver.apply({ dir: 'out', at: at + 10, frame: out })
+      const [live] = ofKind(driver.items.list(), 'approval')
+      expect({ label: entry.label, resolution: live?.resolution, chosen: live?.chosen ?? null }).toEqual({
+        label: entry.label, resolution: entry.resolution, chosen: entry.chosen
+      })
+      const replayed = replay([
+        { dir: 'in', at, frame: driver.logged(req) },
+        { dir: 'out', at: at + 10, frame: driver.logged(out) }
+      ])
+      const [hist] = ofKind(replayed.items.list(), 'approval')
+      expect({ label: entry.label, resolution: hist?.resolution, chosen: hist?.chosen ?? null }).toEqual({
+        label: entry.label, resolution: entry.resolution, chosen: entry.chosen
+      })
+    }
+  })
+
+  // Up to 0.24.0 stopping sent a decision, which older logs still hold.
+  it.each([
+    { sent: 'an elicitation result', logged: undefined },
+    { sent: 'a decision, as older logs hold', logged: { id: 0, result: { decision: 'cancel' } } }
+  ])('cancels an MCP tool-call approval as the turn is stopped, rebuilt from $sent', ({ logged }) => {
+    const driver = new CodexAppServer('stage-1', OPTIONS)
+    handshake(driver)
+    const records: ChatRecord[] = []
+    const apply = (record: ChatRecord) => {
+      records.push(record)
+      driver.apply(record)
+    }
+    apply({ dir: 'out', at, frame: driver.send('go').wire, ref: 'ref-1' })
+    apply({ dir: 'in', at, frame: { id: 'antumi-turn-1', result: { turn: { id: 'turn-1' } } } })
+    apply({ dir: 'in', at, frame: { id: 0, method: 'mcpServer/elicitation/request', params: {
+      threadId: 'thread-1', turnId: 'turn-1', serverName: 'slack', mode: 'form', message: 'Allow the slack MCP server to run tool "post_message"?', requestedSchema: { type: 'object', properties: {} },
+      _meta: { codex_approval_kind: 'mcp_tool_call', persist: ['session', 'always'], tool_params_display: [] }
+    } } })
+    const frames = driver.interrupt()
+    expect(frames[0]).toEqual({ id: 0, result: { action: 'cancel', content: null, _meta: null } })
+    apply({ dir: 'out', at, frame: logged ?? frames[0] })
+    if (!logged) expect(ofKind(driver.items.list(), 'approval')).toMatchObject([{ resolution: 'cancelled', chosen: null }])
+    apply({ dir: 'in', at, frame: { method: 'serverRequest/resolved', params: { threadId: 'thread-1', requestId: 0 } } })
+    expect(ofKind(driver.items.list(), 'approval')).toMatchObject([{ resolution: 'cancelled', chosen: null }])
+    expect(ofKind(replay(records).items.list(), 'approval')).toMatchObject([{ resolution: 'cancelled', chosen: null }])
   })
 
   it('lists an MCP tool call\'s arguments on its approval when no card shows them', () => {
@@ -1221,6 +1359,20 @@ describe('CodexAppServer subagents', () => {
   const item = (driver: CodexAppServer, at: number, body: object, completed = true) =>
     driver.apply({ dir: 'in', at, frame: { method: completed ? 'item/completed' : 'item/started', params: { threadId: thread, item: body } } })
   const agentOf = (driver: CodexAppServer) => driver.items.get('t:spawn-1')
+
+  it('counts a subagent\'s frames as the turn\'s only while the turn waits on it', () => {
+    const driver = opened()
+    driver.apply({ dir: 'in', at: 4, frame: { method: 'turn/started', params: { threadId: thread, turn: { id: 'turn-1' } } } })
+    const child = () => driver.turnSignal({ method: 'item/agentMessage/delta', params: { threadId: 'child-1', turnId: 'turn-c', itemId: 'm1', delta: 'hi' } }, 'in')
+    item(driver, 5, collab('spawn-1', 'spawnAgent', 'inProgress', ['child-1'], {}), false)
+    item(driver, 5, collab('spawn-1', 'spawnAgent', 'completed', ['child-1'], {}))
+    expect(child()).toBeNull()
+    item(driver, 5, collab('wait-1', 'wait', 'inProgress', ['child-1'], {}), false)
+    expect(child()).toBe('turn')
+    expect(driver.turnSignal({ method: 'thread/status/changed', params: { threadId: 'child-1' } }, 'in')).toBeNull()
+    item(driver, 5, collab('wait-1', 'wait', 'completed', ['child-1'], {}))
+    expect(child()).toBeNull()
+  })
 
   it('runs while it works, and fails with what it said when it errors', () => {
     const driver = opened()
@@ -1503,6 +1655,74 @@ describe('CodexAppServer stopping a background command', () => {
     driver.apply({ dir: 'in', at: 1790000020000, frame: { id: 22, result: { terminated: false } } })
     expect(ofKind(driver.items.list(), 'notice').map((notice) => notice.text)).toEqual(['没能停止后台命令：它已经结束了'])
     expect(driver.stopBackground(ofKind(driver.items.list(), 'tool')[0]!.id)).toMatchObject([{ id: 'antumi-stop-2' }])
+  })
+
+  it('tells a turn\'s own frames from housekeeping, background work and prediction traffic', () => {
+    const driver = new CodexAppServer('stage-1', OPTIONS)
+    const out = (frame: unknown, ref?: string) => driver.apply({ dir: 'out', at: 1, frame, ...(ref ? { ref } : {}) })
+    const answer = (frame: unknown) => driver.apply({ dir: 'in', at: 2, frame })
+    driver.due().forEach((frame) => out(frame))
+    answer({ id: 'antumi-init', result: {} })
+    driver.due().forEach((frame) => out(frame))
+    answer({ id: 'antumi-skills', result: { data: [] } })
+    answer({ id: 'antumi-thread', result: { thread: { id: 'thread-1' } } })
+    const prompt = { id: 'antumi-turn-1', method: 'turn/start', params: { threadId: 'thread-1', input: [] } }
+    out(prompt, 'm1')
+    answer({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'inProgress' } } })
+    const incoming = (frame: unknown) => driver.turnSignal(frame, 'in')
+    expect(driver.turnSignal(prompt, 'out')).toBeNull()
+    expect(driver.turnSignal({ id: 'antumi-interrupt-1', method: 'turn/interrupt', params: {} }, 'out')).toBeNull()
+
+    for (const frame of [
+      { method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } },
+      { method: 'turn/plan/updated', params: { threadId: 'thread-1', turnId: 'turn-1', plan: [] } },
+      { method: 'turn/diff/updated', params: { threadId: 'thread-1', turnId: 'turn-1' } },
+      { method: 'item/started', params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id: 'm1' } } },
+      { method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-1', item: { type: 'agentMessage', id: 'm1' } } },
+      { method: 'item/agentMessage/delta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'm1', delta: 'hi' } },
+      { method: 'item/plan/delta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'p1', delta: 'step' } },
+      { method: 'item/reasoning/summaryTextDelta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'r1', delta: 'thinking' } },
+      { method: 'thread/tokenUsage/updated', params: { threadId: 'thread-1', turnId: 'turn-1' } },
+      { method: 'error', params: { threadId: 'thread-1', turnId: 'turn-1', willRetry: true, error: { message: 'overloaded' } } },
+      { method: 'hook/started', params: { threadId: 'thread-1', turnId: 'turn-1' } },
+      { method: 'hook/completed', params: { threadId: 'thread-1', turnId: 'turn-1' } },
+      { method: 'turn/moderationMetadata', params: { threadId: 'thread-1', turnId: 'turn-1' } },
+      { method: 'item/commandExecution/terminalInteraction', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'exec-1' } },
+      { method: 'future/progress', params: { threadId: 'thread-1', turnId: 'turn-1' } },
+      { method: 'item/commandExecution/requestApproval', id: 5, params: { threadId: 'thread-1', turnId: 'turn-1' } }
+    ]) expect(incoming(frame), JSON.stringify(frame)).toBe('turn')
+
+    for (const frame of [
+      { method: 'account/rateLimits/updated', params: {} },
+      { method: 'account/updated', params: {} },
+      { method: 'thread/settings/updated', params: { threadId: 'thread-1' } },
+      { method: 'mcpServer/startupStatus/updated', params: { threadId: 'thread-1' } },
+      { method: 'skills/changed', params: {} },
+      { method: 'thread/started', params: {} },
+      { method: 'thread/status/changed', params: { threadId: 'thread-1', status: { type: 'active' } } },
+      { method: 'serverRequest/resolved', params: { threadId: 'thread-1', requestId: 1 } },
+      { method: 'remoteControl/status/changed', params: {} },
+      { method: 'thread/readState/changed', params: { threadId: 'thread-1' } },
+      { method: 'hook/started', params: { threadId: 'thread-1', turnId: null } },
+      { method: 'item/agentMessage/delta', params: { threadId: 'thread-1', turnId: 'turn-old', itemId: 'm1', delta: 'old' } },
+      { method: 'item/agentMessage/delta', params: { threadId: 'child-old', turnId: 'child-turn', itemId: 'cm', delta: 'bg' } },
+      { id: 5, result: {} },
+      { id: 6, error: { message: 'failed' } }
+    ]) expect(incoming(frame), JSON.stringify(frame)).toBeNull()
+
+    // A command's output counts in the turn that ran it, not in a later one it was left running for.
+    const tick = { method: 'item/commandExecution/outputDelta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'exec-1', delta: 'tick' } }
+    expect(incoming(tick)).toBe('turn')
+    answer({ method: 'turn/completed', params: { threadId: 'thread-1', turn: { id: 'turn-1', status: 'completed' } } })
+    expect(incoming(tick)).toBeNull()
+    out({ id: 'antumi-turn-2', method: 'turn/start', params: { threadId: 'thread-1', input: [] } }, 'm2')
+    answer({ method: 'turn/started', params: { threadId: 'thread-1', turn: { id: 'turn-2', status: 'inProgress' } } })
+    expect(incoming(tick)).toBeNull()
+
+    // A prediction fork is never part of the chat's turn.
+    answer({ id: 'antumi-predict-fork:turn-2', result: { thread: { id: 'fork-1' } } })
+    expect(incoming({ method: 'item/agentMessage/delta', params: { threadId: 'fork-1', turnId: 'ft', itemId: 'fm', delta: 'guess' } })).toBeNull()
+    expect(incoming(null)).toBeNull()
   })
 })
 

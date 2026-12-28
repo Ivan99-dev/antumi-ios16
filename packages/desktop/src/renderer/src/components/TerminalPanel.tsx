@@ -4,7 +4,8 @@ import type { Terminal } from '@antumi/protocol'
 import { addQuote } from '../chat-quotes'
 import { closeTerminal, openTerminal, toggleTerminalPanel, useCore, useWindowAndCore, useTerminalCommandsSupported, type CoreState, useHostKey } from '../core-store'
 import { selectTerminal, setTerminalMaximized, useWindow, type WindowState } from '../window-store'
-import { hideThisPanel, quoteFromPanel, thisPanelKind } from '../panel-window-page'
+import { thisPanelKind } from '../panel-window-kind'
+import { hideThisPanel, quoteFromPanel } from '../panel-window-page'
 import { useOutOfReach } from '../host-links'
 import { RowHostMark } from './HostMark'
 import { ProfileAvatar } from './AgentAvatar'
@@ -19,7 +20,7 @@ import { usePanelShortcut } from '../panel-shortcuts'
 // user currently has open, matching the active section (a task's included).
 export function quoteTarget(w: WindowState, state: Pick<CoreState, 'tasks'>, terminal: Terminal | undefined): string | null {
   if (terminal?.conversationId) return terminal.conversationId
-  if (w.settingsOpen || w.overviewOpen || w.inboxOpen || w.worktreesOpen || w.routinesOpen) return null
+  if (w.settingsOpen || w.marketOpen || w.overviewOpen || w.inboxOpen || w.worktreesOpen || w.routinesOpen) return null
   if (w.section === 'conversations') return w.selectedConversationId
   if (w.section === 'tasks') return w.selectedId ? state.tasks[w.selectedId]?.conversationId ?? null : null
   return null

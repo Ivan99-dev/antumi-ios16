@@ -1,9 +1,10 @@
 import { createElement } from 'react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { StateCreator } from 'zustand'
-import { createRpcClient, handoffMessage, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
+import { createRpcClient, handoffMessage, scheduledRunMessage, UNATTENDED_NOTE, type ChatItem, type Conversation, type RpcConnection } from '@antumi/protocol'
 import { useWindow } from '../window-store'
 import { useChat } from '../chat-state'
+import { getLanguage, setLanguage } from '../i18n'
 import { useInitialMessages } from '../initial-messages'
 import { keepChatDelivery, useChatDeliveries } from '../chat-deliveries'
 import { EMPTY_DRAFT, saveComposerDraft } from '../composer-drafts'
@@ -11,7 +12,8 @@ import { ConversationChat } from './ConversationChat'
 import { dismissConversationFailure, resetDismissedPetFailures } from '../pet-dismissed-failures'
 import { conversationSurface, readOnlySurface } from './chat-surface'
 import { ManagedComposer } from './ManagedComposer'
-import { testCore, renderToStaticMarkup } from '../test-host'
+import { openedFile, updateFileTabs } from '../file-tabs'
+import { TEST_HOST, testCore, renderToStaticMarkup } from '../test-host'
 
 vi.hoisted(() => {
   vi.stubGlobal('window', { antumi: undefined, matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }) })
@@ -44,6 +46,26 @@ beforeEach(() => {
   resetDismissedPetFailures()
 })
 
+it('localizes the MCP connection warning as the chat language changes and leaves other output alone', async () => {
+  const server = 'demo:{tools}'
+  const text = `MCP 服务器 ${server} 没连上，这个会话用不了它的工具。可以在 设置 → MCP 里测试连接看原因。`
+  const warning: ChatItem = { kind: 'notice', id: `mcp:${server}`, stageId: 'first', at: 2, revision: 1, level: 'warning', text }
+  useChat.setState({ [conversation.id]: { items: [warning], before: null } }, true)
+  const previous = getLanguage()
+  try {
+    for (const [language, settings] of [['en', 'Settings'], ['zh-CN', '设置'], ['pt-BR', 'Configurações']] as const) {
+      await setLanguage(language)
+      const html = render()
+      expect(html).toContain(server)
+      expect(html).toContain(`${settings} → MCP`)
+    }
+    useChat.setState({ [conversation.id]: { items: [{ ...warning, id: 'n:1' }], before: null } }, true)
+    expect(render()).toContain(text)
+  } finally {
+    await setLanguage(previous)
+  }
+})
+
 it('offers copy without a turn time or fork on a background reply', () => {
   const reply: ChatItem = { kind: 'assistant', id: 'background:assistant:1', stageId: 'first', at: 2, revision: 1, text: '后台结果', streaming: false }
   useChat.setState({ [conversation.id]: { items: [reply], before: null } }, true)
@@ -53,6 +75,42 @@ it('offers copy without a turn time or fork on a background reply', () => {
   expect(html).toContain('class="copy-button"')
   expect(html).not.toContain('fork-button')
   expect(html).not.toContain('chat-message-time')
+})
+
+it('shows a reply with nothing to say as a line, not the agent\'s word for it', () => {
+  const reply: ChatItem = { kind: 'assistant', id: 'a', stageId: 'first', at: 2, revision: 2, text: 'NO_REPLY', streaming: false, quiet: true }
+  const turn: ChatItem = { kind: 'turn', id: 'turn:next', stageId: 'first', revision: 1, at: 3, state: 'completed', error: null, durationMs: 1000, usage: null }
+  useChat.setState({ [conversation.id]: { items: [next, reply, turn], before: null } }, true)
+  const html = render()
+  expect(html).toContain('没有要告诉你的')
+  expect(html).not.toContain('NO_REPLY')
+})
+
+it('holds back a run\'s reply while it may yet be only that word, and shows it once it says more', () => {
+  const run = message('run', scheduledRunMessage(UNATTENDED_NOTE, '看一圈', '晨报', true))
+  const saying = (text: string): ChatItem => ({ kind: 'assistant', id: 'a', stageId: 'first', at: 2, revision: 1, text, streaming: true })
+  const shown = (text: string) => { useChat.setState({ [conversation.id]: { items: [run, saying(text)], before: null } }, true); return render() }
+  expect(shown('NO_REP')).not.toContain('class="chat-assistant"')
+  expect(shown('NO_REPLY')).not.toContain('class="chat-assistant"')
+  expect(shown('No changes to CI')).toContain('No changes to CI')
+})
+
+describe('a routine\'s run noted in its agent\'s home', () => {
+  const run = { ...conversation, id: '33333333-3333-4333-8333-333333333333' }
+  const noted: ChatItem = {
+    kind: 'notice', id: 'routine-run:r', stageId: 'first', at: 2, revision: 1, level: 'info', text: '旧客户端看到的文字',
+    routineRun: { runId: 'r', title: '夜间巡检', at: 0, outcome: 'completed', result: '两个检查没过', error: null, conversationId: run.id }
+  }
+
+  it('shows which it was, how its result begins and the way to it, while its conversation is there', () => {
+    useChat.setState({ [conversation.id]: { items: [next, noted], before: null } }, true)
+    testCore.setState({ conversations: { [run.id]: run } })
+    const html = render()
+    for (const text of ['夜间巡检', '完成', '两个检查没过', '打开运行']) expect(html).toContain(text)
+    expect(html).not.toContain('旧客户端看到的文字')
+    testCore.setState({ conversations: {} })
+    expect(render()).not.toContain('打开运行')
+  })
 })
 
 describe('a conversation locked down for a chat platform', () => {
@@ -83,6 +141,16 @@ describe('images in a member’s input', () => {
     const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['chat-images', 'managed-steer-images'], close() {}, closed: Promise.resolve() }
     testCore.setState({ rpc })
     saveComposerDraft(draftKey, EMPTY_DRAFT)
+  })
+
+  it('takes only words for one that is done, to go on with', () => {
+    saveComposerDraft(draftKey, { ...EMPTY_DRAFT, text: '再补一条测试' })
+    const html = renderToStaticMarkup(createElement(ManagedComposer, { conversation: member, way: 'followUp' }))
+    expect(html).toContain('它做完了')
+    expect(html).toContain('结果照常交回主会话')
+    expect(html).not.toContain('type="file"')
+    expect(html).not.toContain('data-working')
+    expect(html).toContain('class="button ghost chat-steer-button">交给它</button>')
   })
 
   it('shows the image picker and makes an image-only draft sendable as a steer', () => {
@@ -629,5 +697,47 @@ describe('unexpected exit recovery notice', () => {
     expect(renderToStaticMarkup(createElement(ConversationChat, { conversation: crashed, variant: 'compact' }))).not.toContain('chat-exit-notice')
     const locked = { ...crashed, channel: { channelId: '22222222-2222-4222-8222-222222222222', platform: 'feishu' as const, asker: 'ou_1', place: 'oc_1' } }
     expect(renderToStaticMarkup(createElement(ConversationChat, { conversation: locked, surface: readOnlySurface(locked) }))).not.toContain('chat-exit-notice')
+  })
+})
+
+describe('the files a turn changed', () => {
+  const edit = (path: string, change: 'add' | 'delete'): ChatItem => ({
+    kind: 'tool', id: `edit:${path}`, stageId: 'first', at: 2, revision: 1, name: 'Write', title: path, input: '', output: '',
+    status: 'done', diffs: [{ path, change, patch: '+a' }]
+  })
+  const reveals = (html: string) => html.match(/<button[^>]*chat-changes-reveal/g)?.length ?? 0
+
+  beforeEach(() => {
+    const rpc: RpcConnection = { ...createRpcClient(() => {}), features: ['file-preview'], close() {}, closed: Promise.resolve() }
+    testCore.setState({ rpc })
+    useChat.setState({ [conversation.id]: { items: [
+      first, edit('/repo/notes.md', 'add'), edit('/repo/old.md', 'delete'),
+      { kind: 'assistant', id: 'reply', stageId: 'first', at: 3, revision: 1, text: '写好了', streaming: false },
+      { kind: 'turn', id: 'end', stageId: 'first', revision: 1, at: 4, state: 'completed', error: null, durationMs: 1000, usage: null }
+    ], before: null } }, true)
+  })
+
+  it('offers the folder of a file still there, only where this app reaches the files', () => {
+    expect(reveals(render())).toBe(0)
+    vi.stubGlobal('window', { ...window, antumi: { revealFile: async () => null } })
+    try {
+      expect(reveals(render())).toBe(1)
+    } finally {
+      vi.stubGlobal('window', { ...window, antumi: undefined })
+    }
+  })
+
+  it('marks the file the files panel shows, while the panel is open', () => {
+    const file = { path: '/repo/notes.md', root: '/repo', relative: 'notes.md', kind: 'file' as const }
+    updateFileTabs(TEST_HOST, '/repo', (state) => openedFile(state, file, null))
+    expect(render()).not.toContain('data-active')
+    useWindow.setState({ filesPanelOpen: true })
+    expect(render()).toContain('data-file-path="/repo/notes.md" data-active="true"')
+  })
+
+  it('says a file outside the projects opens as a preview, and a deleted one at its edit', () => {
+    const html = render({ ...conversation, projectPaths: ['/elsewhere'] })
+    expect(html).toContain('/repo/notes.md\n项目外的文件，点开预览')
+    expect(html).toContain('/repo/old.md\n项目外的文件，点开看这一轮的编辑')
   })
 })

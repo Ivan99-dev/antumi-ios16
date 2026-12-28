@@ -9,10 +9,10 @@
       "author": "flyhero",
       "repository": "flyhero/antumi-plugins",
       "tagPrefix": "github-v",
-      "tag": "github-v1.5.1",
-      "version": "1.5.1",
-      "asset": "antumi-plugin-github-1.5.1.zip",
-      "sha256": "dcc88353910ccc5c7b444125b1f7c99943db274f085474e5edfdf90811e723ce",
+      "tag": "github-v1.6.0",
+      "version": "1.6.0",
+      "asset": "antumi-plugin-github-1.6.0.zip",
+      "sha256": "1f93d57e0649fffb65e45eeb08d6a786e4671f84402232ba3480bc252f480be3",
       "code": true,
       "contributes": [
         "sources"
@@ -32,8 +32,8 @@
         "processes": []
       },
       "scanned": {
-        "at": "2026-12-21",
-        "rules": 8
+        "at": "2026-12-28",
+        "rules": 19
       },
       "icon": {
         "data": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iOTgiIGhlaWdodD0iOTYiIHZpZXdCb3g9IjAgMCA5OCA5NiIgZmlsbD0ibm9uZSIgeG1sbnM9Imh0dHA6Ly93d3cudzMub3JnLzIwMDAvc3ZnIj4KPGcgY2xpcC1wYXRoPSJ1cmwoI2NsaXAwXzczMF8yNzEyNikiPgo8cGF0aCBkPSJNNDEuNDM5NSA2OS4zODQ4QzI4LjgwNjYgNjcuODUzNSAxOS45MDYyIDU4Ljc2MTcgMTkuOTA2MiA0Ni45OTAyQzE5LjkwNjIgNDIuMjA1MSAyMS42Mjg5IDM3LjAzNzEgMjQuNSAzMy41OTE4QzIzLjI1NTkgMzAuNDMzNiAyMy40NDczIDIzLjczNDQgMjQuODgyOCAyMC45NTlDMjguNzEwOSAyMC40ODA1IDMzLjg3ODkgMjIuNDkwMiAzNi45NDE0IDI1LjI2NTZDNDAuNTc4MSAyNC4xMTcyIDQ0LjQwNjIgMjMuNTQzIDQ5LjA5NTcgMjMuNTQzQzUzLjc4NTIgMjMuNTQzIDU3LjYxMzMgMjQuMTE3MiA2MS4wNTg2IDI1LjE2OTlDNjQuMDI1NCAyMi40OTAyIDY5LjI4OTEgMjAuNDgwNSA3My4xMTcyIDIwLjk1OUM3NC40NTcgMjMuNTQzIDc0LjY0ODQgMzAuMjQyMiA3My40MDQzIDMzLjQ5NjFDNzYuNDY2OCAzNy4xMzI4IDc4LjA5MzcgNDIuMDEzNyA3OC4wOTM3IDQ2Ljk5MDJDNzguMDkzNyA1OC43NjE3IDY5LjE5MzQgNjcuNjYyMSA1Ni4zNjkxIDY5LjI4OTFDNTkuNjIzIDcxLjM5NDUgNjEuODI0MiA3NS45ODgzIDYxLjgyNDIgODEuMjUyTDYxLjgyNDIgOTEuMjA1MUM2MS44MjQyIDk0LjA3NjIgNjQuMjE2OCA5NS43MDMxIDY3LjA4NzkgOTQuNTU0N0M4NC40MTAyIDg3Ljk1MTIgOTggNzAuNjI4OSA5OCA0OS4xOTE0Qzk4IDIyLjEwNzQgNzUuOTg4MyA2LjY5NTM5ZS0wNyA0OC45MDQzIDQuMzA5ZS0wN0MyMS44MjAzIDEuOTIyNjFlLTA3IC0xLjk0NzllLTA3IDIyLjEwNzQgLTQuMzM0M2UtMDcgNDkuMTkxNEMtNi4yMDYzMWUtMDcgNzAuNDM3NSAxMy40OTQxIDg4LjA0NjkgMzEuNjc3NyA5NC42NTA0QzM0LjI2MTcgOTUuNjA3NCAzNi43NSA5My44ODQ4IDM2Ljc1IDkxLjMwMDhMMzYuNzUgODMuNjQ0NUMzNS40MTAyIDg0LjIxODggMzMuNjg3NSA4NC42MDE2IDMyLjE1NjIgODQuNjAxNkMyNS44Mzk4IDg0LjYwMTYgMjIuMTA3NCA4MS4xNTYzIDE5LjQyNzcgNzQuNzQ0MUMxOC4zNzUgNzIuMTYwMiAxNy4yMjY2IDcwLjYyODkgMTUuMDI1NCA3MC4zNDE4QzEzLjg3NyA3MC4yNDYxIDEzLjQ5NDEgNjkuNzY3NiAxMy40OTQxIDY5LjE5MzRDMTMuNDk0MSA2OC4wNDQ5IDE1LjQwODIgNjcuMTgzNiAxNy4zMjIzIDY3LjE4MzZDMjAuMDk3NyA2Ny4xODM2IDIyLjQ5MDIgNjguOTA2MyAyNC45Nzg1IDcyLjQ0NzNDMjYuODkyNiA3NS4yMjI3IDI4LjkwMjMgNzYuNDY2OCAzMS4yOTQ5IDc2LjQ2NjhDMzMuNjg3NSA3Ni40NjY4IDM1LjIxODcgNzUuNjA1NSAzNy40MTk5IDczLjQwNDNDMzkuMDQ2OSA3MS43NzczIDQwLjI5MSA3MC4zNDE4IDQxLjQzOTUgNjkuMzg0OFoiIGZpbGw9ImJsYWNrIi8+CjwvZz4KPGRlZnM+CjxjbGlwUGF0aCBpZD0iY2xpcDBfNzMwXzI3MTI2Ij4KPHJlY3Qgd2lkdGg9Ijk4IiBoZWlnaHQ9Ijk2IiBmaWxsPSJ3aGl0ZSIvPgo8L2NsaXBQYXRoPgo8L2RlZnM+Cjwvc3ZnPgo="
@@ -50,10 +50,10 @@
       "author": "flyhero",
       "repository": "flyhero/antumi-plugins",
       "tagPrefix": "jira-v",
-      "tag": "jira-v1.8.0",
-      "version": "1.8.0",
-      "asset": "antumi-plugin-jira-1.8.0.zip",
-      "sha256": "749efd16e5baeaae281336521f8e4f736425b0b63056b65e50a0e3730316005c",
+      "tag": "jira-v1.9.0",
+      "version": "1.9.0",
+      "asset": "antumi-plugin-jira-1.9.0.zip",
+      "sha256": "949fe381d590625141d7f56ab89277b5c9ae23bf7a2dd223272163c71bca11e7",
       "code": true,
       "contributes": [
         "sources"
@@ -68,8 +68,8 @@
         "networkFromSettings": true
       },
       "scanned": {
-        "at": "2026-12-21",
-        "rules": 8
+        "at": "2026-12-28",
+        "rules": 19
       },
       "icon": {
         "data": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIyNCIgaGVpZ2h0PSIyNCIgdmlld0JveD0iMCAwIDI0IDI0Ij4KICAgIDxwYXRoIGZpbGw9IiMxODY4ZGIiIGQ9Ik0wIDZhNiA2IDAgMCAxIDYtNmgxMmE2IDYgMCAwIDEgNiA2djEyYTYgNiAwIDAgMS02IDZINmE2IDYgMCAwIDEtNi02eiIvPgogICAgPHBhdGggZmlsbD0id2hpdGUiIGQ9Ik05LjA1MSAxNS40MzRINy43MzRjLTEuOTg4IDAtMy40MTMtMS4yMTgtMy40MTMtM2g3LjA4NWMuMzY3IDAgLjYwNS4yNi42MDUuNjN2Ny4xM2MtMS43NzIgMC0yLjk2LTEuNDM1LTIuOTYtMy40MzR6bTMuNS0zLjU0M2gtMS4zMThjLTEuOTg3IDAtMy40MTMtMS4xOTYtMy40MTMtMi45NzhoNy4wODVjLjM2NyAwIC42MjcuMjM5LjYyNy42MDh2Ny4xM2MtMS43NzIgMC0yLjk4MS0xLjQzNS0yLjk4MS0zLjQzNHptMy41Mi0zLjUyMmgtMS4zMTdjLTEuOTg3IDAtMy40MTMtMS4yMTctMy40MTMtM2g3LjA4NWMuMzY3IDAgLjYwNS4yNjIuNjA1LjYxdjcuMTI5Yy0xLjc3MSAwLTIuOTYtMS40MzUtMi45Ni0zLjQzNHoiLz4KPC9zdmc+Cg=="
@@ -463,10 +463,10 @@
       "descriptionEn": "Watch live conversation activity or browse imported team rosters in the office.",
       "author": "f-e-n-g-0531",
       "repository": "f-e-n-g-0531/antumi-plugin-pixel-office",
-      "tag": "v0.4.1",
-      "version": "0.4.1",
-      "asset": "antumi-plugin-pixel-office-0.4.1.zip",
-      "sha256": "6378e11cc9b2275d02b7f1695aaa35f830e335efc16c4eb46aef71cd9df2546c",
+      "tag": "v0.5.0",
+      "version": "0.5.0",
+      "asset": "antumi-plugin-pixel-office-0.5.0.zip",
+      "sha256": "528f98c927964364f382b7372e212c8c038a0b903564947a445597d16eb195dc",
       "code": true,
       "contributes": [
         "events",
@@ -488,12 +488,162 @@
         "processes": []
       },
       "scanned": {
-        "at": "2026-12-24",
-        "rules": 14
+        "at": "2026-12-25",
+        "rules": 19
       },
       "icon": {
         "path": "M4 6h12v8H4zM7 18h6M9 14v4M11 14v4"
       }
+    },
+    {
+      "id": "antumi.office-viewer",
+      "name": "Word 与 Excel 预览",
+      "description": "在 Antumi 的文件面板里直接查看 Word（docx）和 Excel（xlsx、xlsm、xls）文件。只读，不联网。",
+      "descriptionEn": "View Word (docx) and Excel (xlsx, xlsm, xls) files right in Antumi's files panel. Read-only, with no network access.",
+      "author": "flyhero",
+      "repository": "flyhero/antumi-plugins",
+      "tagPrefix": "office-viewer-v",
+      "tag": "office-viewer-v0.1.0",
+      "version": "0.1.0",
+      "asset": "antumi-plugin-office-viewer-0.1.0.zip",
+      "sha256": "4b2c6bf42943c5c48105c428f7adf78cb82337121ffa6b344c31f51406dc62ac",
+      "code": true,
+      "contributes": [
+        "fileViewers"
+      ],
+      "access": {
+        "antumi": [],
+        "network": [],
+        "files": [],
+        "processes": []
+      },
+      "fileExtensions": [
+        "docx",
+        "xls",
+        "xlsm",
+        "xlsx"
+      ],
+      "scanned": {
+        "at": "2026-12-24",
+        "rules": 18
+      },
+      "icon": {
+        "data": "data:image/svg+xml;base64,PHN2ZyB3aWR0aD0iMzIwIiBoZWlnaHQ9IjMyMCIgdmlld0JveD0iMCAwIDMyMCAzMjAiIGZpbGw9Im5vbmUiIHhtbG5zPSJodHRwOi8vd3d3LnczLm9yZy8yMDAwL3N2ZyI+CjxyZWN0IHg9IjI4IiB5PSIyNCIgd2lkdGg9IjE3NiIgaGVpZ2h0PSIyMjQiIHJ4PSIyNCIgZmlsbD0iIzJGNkZEQiIvPgo8cGF0aCBkPSJNNjQgNzZIMTY4TTY0IDExNkgxNjhNNjQgMTU2SDExMiIgc3Ryb2tlPSIjRkZGRkZGIiBzdHJva2Utd2lkdGg9IjE2IiBzdHJva2UtbGluZWNhcD0icm91bmQiLz4KPHJlY3QgeD0iMTI0IiB5PSIxMzYiIHdpZHRoPSIxNjgiIGhlaWdodD0iMTYwIiByeD0iMjQiIGZpbGw9IiMyMDg2NTQiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLXdpZHRoPSIxMiIvPgo8cGF0aCBkPSJNMTU2IDE4OEgyNjBNMTU2IDIxNkgyNjBNMTU2IDI0NEgyNjBNMTkxIDE3NlYyNTYiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLXdpZHRoPSIxMiIgc3Ryb2tlLWxpbmVjYXA9InJvdW5kIi8+Cjwvc3ZnPgo="
+      }
+    },
+    {
+      "id": "ewk.doubao-checkin-click",
+      "name": "豆包签到 · 模拟点击版",
+      "description": "仅 Windows：打开豆包桌面端并模拟真实鼠标点击完成签到，确认后只关闭本次由插件启动的豆包，同时显示豆包额度。支持 Antumi 0.23.4-beta.3 及以上（低于 1.0.0）。定时自动签到默认关闭，开启路径：「设置 → 插件」→ 本插件右侧「⋯」→ 设置 → 定时自动签到。插件「何时运行」里的下午定时只用于随机选时和补签检查，未开启自动签到时会立即返回，不操作桌面或提交。",
+      "descriptionEn": "Windows only. Opens the Doubao desktop app, clicks its real check-in button and closes only the Doubao it started after confirming; shows the Doubao balance. Requires Antumi 0.23.4-beta.3 or later (<1.0.0). Scheduled auto check-in is off by default (Settings → Plugins → ⋯ → Settings); the afternoon schedule entries are its random-time and catch-up checks only.",
+      "author": "123ewk",
+      "repository": "123ewk/antumi-plugin-doubao",
+      "tagPrefix": "doubao-checkin-click-v",
+      "tag": "doubao-checkin-click-v0.2.6",
+      "version": "0.2.6",
+      "asset": "antumi-plugin-doubao-checkin-click-0.2.6.zip",
+      "sha256": "53736187b8da4184428a67fbd24e95454d7ebd9af68b7af7e1a24580defde84e",
+      "code": true,
+      "contributes": [
+        "checkins",
+        "commands",
+        "quotas",
+        "schedules",
+        "settings"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "notify",
+            "why": "定时自动签到因失败暂停时通知用户原因"
+          }
+        ],
+        "network": [
+          "https://www.doubao.com"
+        ],
+        "files": [
+          {
+            "path": "~/AppData/Local/Doubao",
+            "mode": "read"
+          },
+          {
+            "path": "~/AppData/Local/doubao_cli/doubao-cli-pc-login",
+            "mode": "read"
+          }
+        ],
+        "processes": [
+          "Doubao.exe",
+          "powershell.exe",
+          "reg.exe"
+        ]
+      },
+      "scanned": {
+        "at": "2026-12-25",
+        "rules": 19
+      },
+      "icon": {
+        "path": "M7.5 7.5l4.2 10 1.5-4.3 4.3-1.5z M6 1.8l.7 2.4 M4.3 6.7l-2.4-.7 M11.7 3.4l-1.7 1.6 M5 10l-1.6 1.7"
+      },
+      "platforms": [
+        "windows"
+      ]
+    },
+    {
+      "id": "ewk.doubao-checkin-protocol",
+      "name": "豆包签到 · 纯协议版",
+      "description": "仅 Windows。风险提示：本插件会模拟豆包客户端环境生成签名，并在本机运行豆包客户端自带的签名代码、上报一次签到点击，直接调用豆包非公开接口；接口或客户端更新可能导致失效，也可能触发平台风控，造成签到失败或账号受限；请自行评估，担心账号安全建议使用模拟点击版或手动签到。通过本机豆包 CLI 登录态完成签到并显示豆包额度。支持 Antumi 0.23.4-beta.3 及以上（低于 1.0.0）。定时自动签到默认关闭，开启路径：「设置 → 插件」→ 本插件右侧「⋯」→ 设置 → 定时自动签到；未开启时定时检查立即返回。",
+      "descriptionEn": "Windows only. Risk: simulates the Doubao client environment to generate signatures, runs Doubao's own signing code locally and reports one check-in click via non-public endpoints; updates may break it or trigger risk controls (failed claims or account limits). Use at your own risk. Shows balance. Antumi 0.23.4-beta.3+ (<1.0.0). Auto check-in is off by default (Settings → Plugins → ⋯ → Settings).",
+      "author": "123ewk",
+      "repository": "123ewk/antumi-plugin-doubao",
+      "tagPrefix": "doubao-checkin-protocol-v",
+      "tag": "doubao-checkin-protocol-v0.2.6",
+      "version": "0.2.6",
+      "asset": "antumi-plugin-doubao-checkin-protocol-0.2.6.zip",
+      "sha256": "ab35c32befd531e1f5a45e374d702bcf33301d3b0339b99ec161eef994f1708b",
+      "code": true,
+      "contributes": [
+        "checkins",
+        "commands",
+        "quotas",
+        "schedules",
+        "settings"
+      ],
+      "access": {
+        "antumi": [
+          {
+            "scope": "notify",
+            "why": "定时自动签到因失败暂停时通知用户原因"
+          }
+        ],
+        "network": [
+          "https://www.doubao.com"
+        ],
+        "files": [
+          {
+            "path": "~/AppData/Local/Doubao",
+            "mode": "read"
+          },
+          {
+            "path": "~/AppData/Local/doubao_cli/doubao-cli-pc-login",
+            "mode": "read"
+          }
+        ],
+        "processes": [
+          "node.exe",
+          "powershell.exe",
+          "reg.exe"
+        ]
+      },
+      "scanned": {
+        "at": "2026-12-25",
+        "rules": 19
+      },
+      "icon": {
+        "path": "M6.5 5 3 10l3.5 5 M13.5 5 17 10l-3.5 5 M11.2 4 8.8 16"
+      },
+      "platforms": [
+        "windows"
+      ]
     }
   ],
   "flagged": []

@@ -73,14 +73,12 @@
 .pet-community-search:focus-within { border-color: var(--accent); }
 .pet-community-search svg { width: 14px; height: 14px; color: var(--text-3); flex-shrink: 0; }
 .pet-community-search input { flex: 1; min-width: 0; border: none; background: transparent; color: var(--text); font: inherit; outline: none; }
-.pet-community-select { height: 34px; padding: 0 10px; border: 1px solid var(--border-2); border-radius: var(--radius-sm); background: var(--surface); color: var(--text); font: inherit; cursor: pointer; }
-.pet-community-select:focus { border-color: var(--accent); outline: none; }
 .pet-community-toolbar .button { display: inline-flex; align-items: center; gap: 6px; height: 34px; }
 .pet-community-toolbar .button svg { width: 14px; height: 14px; }
 
 .pet-community-filters { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
 .pet-filter-chips, .pet-anim-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.pet-chip { padding: 4px 10px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--text-muted); font: inherit; font-size: var(--chat-font-small); cursor: pointer; transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
+.pet-chip { padding: 4px 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); color: var(--text-muted); font: inherit; font-size: var(--chat-font-small); cursor: pointer; transition: background 120ms ease, color 120ms ease, border-color 120ms ease; }
 .pet-chip:hover { background: var(--fill); color: var(--text); border-color: var(--border-2); }
 .pet-chip.active { background: var(--accent-bg); color: var(--accent); border-color: var(--accent); font-weight: 500; }
 .pet-chip:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
