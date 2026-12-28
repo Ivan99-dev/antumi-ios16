@@ -8,6 +8,8 @@
 
 Antumi 是开源的多智能体工作台，支持 [24 种 Agent](#支持的-agent)，沿用你已有的账号。
 
+> 本仓库是 [flyhero/antumi](https://github.com/flyhero/antumi) 的 iOS 16 适配分支，保留上游提交历史与 AGPL-3.0 许可。适配改动与构建方法见 [docs/IOS16.md](docs/IOS16.md)。
+
 [![稳定版](https://img.shields.io/github/v/release/flyhero/antumi?label=stable&color=1677ff)](https://github.com/flyhero/antumi/releases/latest)
 [![下载量](https://img.shields.io/github/downloads/flyhero/antumi/total?label=downloads&color=1677ff)](https://github.com/flyhero/antumi/releases)
 ![macOS](https://img.shields.io/badge/macOS-000000?logo=apple&logoColor=white)

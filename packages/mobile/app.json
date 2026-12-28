@@ -29,6 +29,7 @@
     "ios": {
       "bundleIdentifier": "app.antumi.mobile",
       "buildNumber": "1",
+      "deploymentTarget": "16.0",
       "infoPlist": {
         "CFBundleLocalizations": ["en", "zh-Hans"],
         "NSAppTransportSecurity": {
@@ -47,6 +48,9 @@
           "android": {
             "usesCleartextTraffic": true,
             "buildArchs": ["arm64-v8a", "armeabi-v7a"]
+          },
+          "ios": {
+            "usePrecompiledModules": false
           }
         }
       ],
@@ -82,7 +86,8 @@
           "resizeMode": "contain",
           "backgroundColor": "#FFFFFF"
         }
-      ]
+      ],
+      "./plugins/ios16-compat"
     ],
     "icon": "./assets/icon.png"
   }
